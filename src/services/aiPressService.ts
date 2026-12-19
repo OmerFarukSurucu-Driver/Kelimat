@@ -1,0 +1,412 @@
+import { Capacitor } from '@capacitor/core';
+import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
+import { getTodayDateKey, highlightArabicSentence } from '../utils/arabic';
+
+export interface EnrichedPressContext {
+  sentence: string;
+  source: string;
+  category: string;
+  date: string;
+  url: string;
+  note: string;
+}
+
+export interface PrepositionUsage {
+  preposition: string;
+  meaning: string;
+}
+
+export interface AIEnrichData {
+  canonicalWord?: string;
+  vocalizedWord?: string;
+  originalInput?: string;
+  meaning?: string;
+  nuance?: string;
+  typeTags?: string[];
+  domainTags?: string[];
+  morphology?: {
+    root: string;
+    forms: string;
+    preposition: string;
+  };
+  prepositionUsages?: PrepositionUsage[];
+  synonyms?: string[];
+  antonyms?: string[];
+  contexts: EnrichedPressContext[];
+}
+
+export interface AIQuotaInfo {
+  date: string;
+  used: number;
+  dailyLimit: number;
+  remaining: number;
+  limitReached: boolean;
+}
+
+export interface AIEnrichResponse {
+  mode: 'gemini-grounded' | 'press-live-fallback';
+  quota?: AIQuotaInfo;
+  warning?: string;
+  data: AIEnrichData;
+}
+
+export interface ArticleReaderResponse {
+  title: string;
+  source: string;
+  url: string;
+  paragraphs: string[];
+}
+
+const API_KEY_STORAGE = 'kelimat_gemini_api_key';
+const AUTO_ENRICH_STORAGE = 'kelimat_auto_enrich_on_save';
+const API_BASE_STORAGE = 'kelimat_api_base_url';
+const CLIENT_QUOTA_STORAGE = 'kelimat_client_ai_quota_v1';
+const DAILY_AI_WORD_LIMIT = 100;
+
+export function getSavedGeminiKey(): string {
+  try {
+    return localStorage.getItem(API_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveGeminiKey(key: string): void {
+  try {
+    const trimmed = key.trim();
+    if (trimmed) localStorage.setItem(API_KEY_STORAGE, trimmed);
+    else localStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getAutoEnrichPref(): boolean {
+  try {
+    const val = localStorage.getItem(AUTO_ENRICH_STORAGE);
+    return val === null ? true : val === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setAutoEnrichPref(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_ENRICH_STORAGE, enabled ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getApiBaseUrl(): string {
+  try {
+    return (localStorage.getItem(API_BASE_STORAGE) || '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function saveApiBaseUrl(url: string): void {
+  try {
+    const cleaned = url.trim().replace(/\/+$/, '');
+    if (cleaned) localStorage.setItem(API_BASE_STORAGE, cleaned);
+    else localStorage.removeItem(API_BASE_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getClientDailyQuota(): AIQuotaInfo {
+  const today = getTodayDateKey();
+  let used = 0;
+  try {
+    const raw = localStorage.getItem(CLIENT_QUOTA_STORAGE);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.date === today && typeof parsed.used === 'number') {
+        used = Math.max(0, Math.floor(parsed.used));
+      }
+    }
+  } catch {
+    // ignore corrupt quota
+  }
+  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - used);
+  return {
+    date: today,
+    used,
+    dailyLimit: DAILY_AI_WORD_LIMIT,
+    remaining,
+    limitReached: remaining <= 0,
+  };
+}
+
+function incrementClientDailyQuota(): AIQuotaInfo {
+  const curr = getClientDailyQuota();
+  const nextUsed = curr.used + 1;
+  try {
+    localStorage.setItem(
+      CLIENT_QUOTA_STORAGE,
+      JSON.stringify({ date: curr.date, used: nextUsed })
+    );
+  } catch {
+    // ignore storage error
+  }
+  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - nextUsed);
+  return {
+    date: curr.date,
+    used: nextUsed,
+    dailyLimit: DAILY_AI_WORD_LIMIT,
+    remaining,
+    limitReached: remaining <= 0,
+  };
+}
+
+function resolveApiUrl(pathname: string): string | null {
+  const customBase = getApiBaseUrl();
+  if (customBase) return `${customBase}${pathname}`;
+  // Inside native Capacitor APK without a custom backend URL, there is no local /api/* proxy
+  if (Capacitor.isNativePlatform()) return null;
+  return pathname;
+}
+
+function extractJsonBlock(text: string): Record<string, unknown> | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text.trim();
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) return null;
+  try {
+    return JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Direct client-side Gemini fallback for standalone mobile APK / static PWA
+ * (runs with the same 100 words/day cap, Mazi normalization, root, harf-i cer & strict tagging).
+ */
+async function directMobileGeminiEnrich(params: {
+  word: string;
+  meaning?: string;
+  forms?: string;
+  domains?: string[];
+  onlyContexts?: boolean;
+}): Promise<AIEnrichResponse> {
+  const apiKey = getSavedGeminiKey();
+  const quotaBefore = getClientDailyQuota();
+
+  if (!apiKey) {
+    return {
+      mode: 'press-live-fallback',
+      quota: quotaBefore,
+      warning:
+        'Mobil bağımsız modda otomatik mazi/kök/harf-i cer ve canlı basın cümlesi için Ayarlar’dan Gemini API anahtarı (veya uzak sunucu adresi) girin.',
+      data: { contexts: [] },
+    };
+  }
+
+  if (quotaBefore.limitReached) {
+    return {
+      mode: 'press-live-fallback',
+      quota: quotaBefore,
+      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik YZ kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Ek maliyet oluşmaması için YZ durduruldu.`,
+      data: { contexts: [] },
+    };
+  }
+
+  const preferredList = (params.domains || [])
+    .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
+    .slice(0, 6)
+    .join(', ');
+
+  const prompt = `Sen uzman bir Arapça-Türkçe sözlükbilimci ve güncel Arap basını araştırmacısısın.
+Girdi: "${params.word}"
+${params.meaning ? `Kullanıcı anlamı: "${params.meaning}"` : ''}
+Tercih edilen gazeteler: ${preferredList || 'aljazeera.net, aawsat.com, bbc.com/arabic, alaraby.co.uk'}
+
+KURALLAR:
+1. Fiil/masdar/muzari/emir ne girilirse girilsin 3. tekil eril harekeli MAZİ halini "canonicalWord" yap (sabit harf-i cerliyse sonuna ekle, örn: أَدْلَى بِـ). İsim/tabir ise sözlük halini yaz.
+2. "morphology.root" (boşluklu 3/4 harf kök) ve "morphology.forms" (mazi/muzari/emir/masdar) alanlarını çıkar.
+3. "prepositionUsages": Kelime hangi harf-i cerlerle kullanılıyorsa her biri için {"preposition","meaning"} yaz; yoksa [].
+4. "typeTags" (${TYPE_TAGS.join(', ')}) ve "domainTags" (${DOMAIN_TAGS.join(', ')}): Yalnızca KESİN uyanları seç, uymuyorsa [] boş bırak.
+5. Google Arama ile hedef kelimenin bizzat geçtiği 2-3 gerçek güncel Arapça gazete cümlesi bul.
+
+YALNIZCA geçerli JSON döndür:
+{
+  "canonicalWord": "",
+  "meaning": "",
+  "nuance": "",
+  "typeTags": [],
+  "domainTags": [],
+  "morphology": { "root": "", "forms": "", "preposition": "" },
+  "prepositionUsages": [],
+  "synonyms": [],
+  "antonyms": [],
+  "contexts": [{ "sentence": "", "source": "", "category": "Basın", "date": "", "url": "", "note": "" }]
+}`;
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      tools: [{ google_search: {} }],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 1200 },
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`Gemini API hatası (${resp.status})`);
+  }
+
+  const rawJson = await resp.json();
+  const quotaAfter = incrementClientDailyQuota();
+  const candidate = rawJson?.candidates?.[0];
+  const rawText = (candidate?.content?.parts || [])
+    .map((p: { text?: string }) => p.text || '')
+    .join('\n');
+  const parsed = extractJsonBlock(rawText);
+  if (!parsed) throw new Error('YZ yanıtı çözümlenemedi.');
+
+  const canonicalWord = String(parsed.canonicalWord || '').trim() || params.word;
+  const formsStr = String((parsed.morphology as any)?.forms || '').trim();
+  const groundingUrls: string[] = (candidate?.groundingMetadata?.groundingChunks || [])
+    .map((c: any) => c?.web?.uri)
+    .filter((u: unknown): u is string => typeof u === 'string' && u.startsWith('http'));
+
+  const validTypeSet = new Set<string>(TYPE_TAGS);
+  const validDomainSet = new Set<string>(DOMAIN_TAGS);
+
+  const contexts: EnrichedPressContext[] = (Array.isArray(parsed.contexts) ? parsed.contexts : [])
+    .filter((c: any) => {
+      if (!c?.sentence || typeof c.sentence !== 'string') return false;
+      return highlightArabicSentence(c.sentence, canonicalWord, formsStr).some((s) => s.match);
+    })
+    .map((c: any, idx: number) => ({
+      sentence: String(c.sentence).trim(),
+      source: String(c.source || 'Arap Basını').trim(),
+      category: validDomainSet.has(c.category) ? c.category : 'Basın',
+      date: String(c.date || '').trim(),
+      url:
+        typeof c.url === 'string' && c.url.startsWith('http')
+          ? c.url.trim()
+          : groundingUrls[idx] || '',
+      note: String(c.note || '').trim(),
+    }));
+
+  const prepositionUsages: PrepositionUsage[] = (
+    Array.isArray(parsed.prepositionUsages) ? parsed.prepositionUsages : []
+  )
+    .filter((u: any) => u?.preposition)
+    .map((u: any) => ({
+      preposition: String(u.preposition).trim(),
+      meaning: String(u.meaning || '').trim(),
+    }));
+
+  return {
+    mode: 'gemini-grounded',
+    quota: quotaAfter,
+    data: {
+      canonicalWord,
+      vocalizedWord: canonicalWord,
+      originalInput: params.word,
+      meaning: String(parsed.meaning || '').trim(),
+      nuance: String(parsed.nuance || '').trim(),
+      typeTags: (Array.isArray(parsed.typeTags) ? parsed.typeTags : []).filter(
+        (t: unknown): t is string => typeof t === 'string' && validTypeSet.has(t)
+      ),
+      domainTags: (Array.isArray(parsed.domainTags) ? parsed.domainTags : []).filter(
+        (d: unknown): d is string => typeof d === 'string' && validDomainSet.has(d)
+      ),
+      morphology: {
+        root: String((parsed.morphology as any)?.root || '').trim(),
+        forms: formsStr,
+        preposition:
+          String((parsed.morphology as any)?.preposition || '').trim() ||
+          prepositionUsages.map((u) => u.preposition).join(' / '),
+      },
+      prepositionUsages,
+      synonyms: (Array.isArray(parsed.synonyms) ? parsed.synonyms : []).filter(
+        (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
+      ),
+      antonyms: (Array.isArray(parsed.antonyms) ? parsed.antonyms : []).filter(
+        (a: unknown): a is string => typeof a === 'string' && a.trim().length > 0
+      ),
+      contexts,
+    },
+  };
+}
+
+export async function fetchAIQuota(): Promise<AIQuotaInfo | null> {
+  const endpoint = resolveApiUrl('/api/ai-quota');
+  if (!endpoint) return getClientDailyQuota();
+  try {
+    const resp = await fetch(endpoint);
+    if (!resp.ok) return getClientDailyQuota();
+    return (await resp.json()) as AIQuotaInfo;
+  } catch {
+    return getClientDailyQuota();
+  }
+}
+
+export async function fetchArticleForReader(url: string): Promise<ArticleReaderResponse> {
+  const endpoint = resolveApiUrl(`/api/article-reader?url=${encodeURIComponent(url)}`);
+  if (!endpoint) {
+    throw new Error(
+      'Mobil uygulamada içi okuyucu için Ayarlar’dan sunucu adresi girin veya "Gazetede İşaretli Aç" düğmesini kullanın.'
+    );
+  }
+  const resp = await fetch(endpoint);
+  const data = await resp.json().catch(() => ({ error: 'Okuyucu servisi yanıt vermedi.' }));
+  if (!resp.ok) {
+    throw new Error(data.error || `Haber okunamadı (${resp.status})`);
+  }
+  return data as ArticleReaderResponse;
+}
+
+export async function enrichWordWithAI(params: {
+  word: string;
+  meaning?: string;
+  forms?: string;
+  domains?: string[];
+  onlyContexts?: boolean;
+}): Promise<AIEnrichResponse> {
+  const endpoint = resolveApiUrl('/api/ai-enrich');
+  if (!endpoint) {
+    return directMobileGeminiEnrich(params);
+  }
+
+  const apiKey = getSavedGeminiKey();
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        word: params.word,
+        meaning: params.meaning || '',
+        forms: params.forms || '',
+        domains: params.domains || [],
+        onlyContexts: Boolean(params.onlyContexts),
+        apiKey,
+      }),
+    });
+
+    if (!resp.ok) {
+      // Static PWA host without backend API (e.g. 404/405): fall back cleanly to direct Gemini!
+      if (resp.status === 404 || resp.status === 405) {
+        return directMobileGeminiEnrich(params);
+      }
+      const err = await resp.json().catch(() => ({ error: 'YZ servisi yanıt vermedi.' }));
+      throw new Error(err.error || `İstek başarısız (${resp.status})`);
+    }
+
+    return (await resp.json()) as AIEnrichResponse;
+  } catch (err) {
+    if (apiKey) {
+      return directMobileGeminiEnrich(params);
+    }
+    throw err;
+  }
+}

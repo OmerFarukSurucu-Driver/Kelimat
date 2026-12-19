@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   KELİMAT — SWISS INTERNATIONAL TYPOGRAPHIC STYLE
+   Two-color architectural palette: Electric Blue (#0033FF) + Signal Red (#E60012)
+   Zero border-radius, strict 1px structural rules, flat color planes.
+   ============================================================================ */
+
+:root {
+  --bg-app: #ffffff;
+  --bg-surface: #f2f2ee;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #e6e6e0;
+  --bg-ink: #0a0a0a;
+  --text-on-ink: #ffffff;
+
+  --border-subtle: #d4d4ce;
+  --border-strong: #0a0a0a;
+
+  --text-primary: #0a0a0a;
+  --text-secondary: #52524e;
+  --text-muted: #70706b;
+
+  /* Swiss Electric Blue — Primary action, active state, AI & press intelligence */
+  --accent: #0033ff;
+  --accent-hover: #0026cc;
+  --accent-soft: #e8eeff;
+  --accent-text: #0033ff;
+
+  /* Swiss Signal Red — Urgency, SRS due badge, brand index mark, destructive */
+  --signal-red: #e60012;
+  --signal-red-hover: #bd000f;
+  --signal-red-soft: #ffeaec;
+  --danger: #e60012;
+  --danger-hover: #bd000f;
+  --danger-soft: #ffeaec;
+
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+.dark {
+  --bg-app: #0b0b0d;
+  --bg-surface: #141418;
+  --bg-elevated: #101014;
+  --bg-subtle: #1d1d24;
+  --bg-ink: #f4f4f0;
+  --text-on-ink: #0b0b0d;
+
+  --border-subtle: #2b2b33;
+  --border-strong: #eaeae4;
+
+  --text-primary: #f4f4f0;
+  --text-secondary: #a2a29c;
+  --text-muted: #7e7e78;
+
+  /* Luminous Electric Blue for dark ground (>= 4.5:1) */
+  --accent: #3b6bff;
+  --accent-hover: #5c85ff;
+  --accent-soft: rgba(59, 107, 255, 0.16);
+  --accent-text: #6b91ff;
+
+  /* Luminous Signal Red for dark ground */
+  --signal-red: #ff3344;
+  --signal-red-hover: #ff5260;
+  --signal-red-soft: rgba(255, 51, 68, 0.16);
+  --danger: #ff3344;
+  --danger-hover: #ff5260;
+  --danger-soft: rgba(255, 51, 68, 0.16);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+    min-height: 100dvh;
+  }
+
+  /* Strict Swiss geometry: knife-edge inputs & controls */
+  input,
+  textarea,
+  select,
+  button {
+    border-radius: 0;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+.font-mono-swiss {
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-arabic {
+  font-family: 'IBM Plex Sans Arabic', 'Noto Naskh Arabic', sans-serif;
+  direction: rtl;
+  line-height: 1.95;
+  letter-spacing: 0;
+}
+
+.pb-safe {
+  padding-bottom: var(--safe-bottom);
+}
+
+.pt-safe {
+  padding-top: var(--safe-top);
+}
+
+/* Sharp Swiss scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.local
+.kelimat-quota.json
+*.log
+android/.gradle
+android/app/build
+android/build
+android/local.properties
+android/.idea

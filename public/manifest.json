@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Kelimat — Arapça Kelime ve Tekrar",
+  "short_name": "Kelimat",
+  "description": "Arapça kelime, mazi/kök/harf-i cer analizi, canlı basın örnekleri ve aralıklı tekrar (SRS) uygulaması.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0033FF",
+  "orientation": "portrait-primary",
+  "lang": "tr",
+  "categories": ["education", "books", "productivity"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

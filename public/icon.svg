@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0A0A0A"/>
+  <rect x="0" y="0" width="512" height="36" fill="#0033FF"/>
+  <rect x="0" y="476" width="160" height="36" fill="#E60012"/>
+  <text x="256" y="315" text-anchor="middle" font-family="IBM Plex Sans Arabic, Arial, sans-serif" font-size="240" font-weight="700" fill="#FFFFFF">ك</text>
+</svg>

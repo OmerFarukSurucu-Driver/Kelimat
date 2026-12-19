@@ -1,0 +1,713 @@
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Calendar,
+  Download,
+  Layers,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Tag,
+  X,
+} from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import { DailyFlowView } from './components/DailyFlowView';
+import { BlobImage } from './components/MediaWidgets';
+import { TagsView } from './components/TagsView';
+import { DEFAULT_PRESS_SOURCES, SEED_ENTRIES } from './constants/kelimat';
+import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
+import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
+import { db } from './utils/db';
+import { createInitialSRS } from './utils/srs';
+
+// Code-split heavy views and modals for faster initial load
+const AnkiReviewView = lazy(() => import('./components/AnkiReviewView'));
+const DetailIndexCardModal = lazy(() => import('./components/DetailIndexCardModal'));
+const EntryFormModal = lazy(() => import('./components/EntryFormModal'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+interface ConfirmState {
+  message: string;
+  onConfirm: () => Promise<void> | void;
+}
+
+export default function App() {
+  const [entries, setEntries] = useState<WordEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [pressSources, setPressSources] = useState<PressSource[]>(DEFAULT_PRESS_SOURCES);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('daily');
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('kelimat_theme');
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem('kelimat_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+
+  const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
+  const [editingEntry, setEditingEntry] = useState<'new' | WordEntry | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [lightboxBlob, setLightboxBlob] = useState<Blob | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync Native StatusBar theme with Light/Dark mode on Android/iOS
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Dark }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: darkMode ? '#0B0B0D' : '#0033FF' }).catch(() => {});
+  }, [darkMode]);
+
+  // Capture PWA Install Prompt on Chrome/Android/Desktop
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      showToast('Kelimat cihaza uygulama olarak kuruldu.');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallPWA = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  }, [installPrompt]);
+
+  // Native Android Hardware Back Button handling (close modal or return to daily tab)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (lightboxBlob) setLightboxBlob(null);
+      else if (confirmState) setConfirmState(null);
+      else if (editingEntry) setEditingEntry(null);
+      else if (showSettings) setShowSettings(false);
+      else if (detailEntryId) setDetailEntryId(null);
+      else if (activeTab !== 'daily') setActiveTab('daily');
+      else if (!canGoBack) CapApp.exitApp();
+    });
+    return () => {
+      listenerPromise.then((h) => h.remove()).catch(() => {});
+    };
+  }, [lightboxBlob, confirmState, editingEntry, showSettings, detailEntryId, activeTab]);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // Load initial data from cached IndexedDB connection
+  useEffect(() => {
+    let mounted = true;
+    async function init() {
+      try {
+        const [seeded, existing, savedDomains] = await Promise.all([
+          db.getMeta<boolean>('seeded_v1'),
+          db.getAllEntries(),
+          db.getMeta<PressSource[]>('custom_press_sources'),
+        ]);
+
+        let all = existing;
+        if (!seeded && all.length === 0) {
+          await db.putEntriesBatch(SEED_ENTRIES);
+          await db.setMeta('seeded_v1', true);
+          all = SEED_ENTRIES;
+        }
+
+        if (mounted) {
+          setEntries([...all].sort((a, b) => b.createdAt - a.createdAt));
+          if (Array.isArray(savedDomains) && savedDomains.length > 0) {
+            setPressSources([...DEFAULT_PRESS_SOURCES, ...savedDomains]);
+          }
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error('IndexedDB init error:', err);
+        if (mounted) {
+          setEntries(SEED_ENTRIES);
+          setLoading(false);
+        }
+      }
+    }
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Global ESC key to close top-most modal cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxBlob) setLightboxBlob(null);
+        else if (confirmState) setConfirmState(null);
+        else if (editingEntry) setEditingEntry(null);
+        else if (showSettings) setShowSettings(false);
+        else if (detailEntryId) setDetailEntryId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxBlob, confirmState, editingEntry, showSettings, detailEntryId]);
+
+  const handleSaveEntry = useCallback(
+    async (entry: WordEntry) => {
+      const normalized: WordEntry = {
+        ...entry,
+        wordPlain: stripHarakat(entry.word),
+      };
+      await db.putEntry(normalized);
+      setEntries((prev) => {
+        const exists = prev.some((e) => e.id === normalized.id);
+        const next = exists
+          ? prev.map((e) => (e.id === normalized.id ? normalized : e))
+          : [normalized, ...prev];
+        return next.sort((a, b) => b.createdAt - a.createdAt);
+      });
+      setEditingEntry(null);
+      showToast('Kayıt veritabanına işlendi.');
+    },
+    [showToast]
+  );
+
+  const handleUpdateEntrySilent = useCallback(async (entry: WordEntry) => {
+    const normalized: WordEntry = {
+      ...entry,
+      wordPlain: stripHarakat(entry.word),
+    };
+    await db.putEntry(normalized);
+    setEntries((prev) => prev.map((e) => (e.id === normalized.id ? normalized : e)));
+  }, []);
+
+  const handleDeleteEntry = useCallback(
+    (id: string) => {
+      setConfirmState({
+        message:
+          'Bu kelime kaydını ve bağlı tüm basın örneklerini kalıcı olarak silmek istiyor musunuz?',
+        onConfirm: async () => {
+          await db.deleteEntry(id);
+          setEntries((prev) => prev.filter((e) => e.id !== id));
+          setDetailEntryId((curr) => (curr === id ? null : curr));
+          setConfirmState(null);
+          showToast('Kayıt silindi.');
+        },
+      });
+    },
+    [showToast]
+  );
+
+  // Deferred Search & Tag Filter (keeps typing 60fps even with large archives)
+  const filteredEntries = useMemo(() => {
+    const q = deferredSearch.trim();
+    const qPlain = stripHarakat(q).toLowerCase();
+
+    return entries.filter((entry) => {
+      if (q) {
+        const matchesWord =
+          entry.wordPlain.toLowerCase().includes(qPlain) ||
+          entry.meaning.toLowerCase().includes(qPlain) ||
+          (entry.nuance || '').toLowerCase().includes(qPlain) ||
+          (entry.morphology?.root || '').includes(q) ||
+          (entry.synonyms || []).some((s) => stripHarakat(s).toLowerCase().includes(qPlain)) ||
+          (entry.antonyms || []).some((a) => stripHarakat(a).toLowerCase().includes(qPlain)) ||
+          (entry.contexts || []).some((c) => stripHarakat(c.sentence).toLowerCase().includes(qPlain));
+        if (!matchesWord) return false;
+      }
+
+      if (activeTab === 'tags' && selectedTags.length > 0) {
+        const entryTags = [...(entry.typeTags || []), ...(entry.domainTags || [])];
+        if (!selectedTags.every((t) => entryTags.includes(t))) return false;
+      }
+
+      return true;
+    });
+  }, [entries, deferredSearch, activeTab, selectedTags]);
+
+  const groupedByDate = useMemo<Array<[string, WordEntry[]]>>(() => {
+    const map = new Map<string, WordEntry[]>();
+    for (const entry of filteredEntries) {
+      const key = entry.dateKey || getTodayDateKey();
+      const bucket = map.get(key);
+      if (bucket) bucket.push(entry);
+      else map.set(key, [entry]);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filteredEntries]);
+
+  const dueStats = useMemo<DueStats>(() => {
+    const now = Date.now();
+    let newCount = 0;
+    let learningCount = 0;
+    let reviewCount = 0;
+
+    for (const e of entries) {
+      const srs = e.srs || createInitialSRS();
+      if (srs.status === 'new') newCount++;
+      else if (srs.status === 'learning' && srs.nextReview <= now) learningCount++;
+      else if (srs.status === 'review' && srs.nextReview <= now) reviewCount++;
+    }
+    return {
+      newCount,
+      learningCount,
+      reviewCount,
+      totalDue: newCount + learningCount + reviewCount,
+    };
+  }, [entries]);
+
+  const activeDetailEntry = useMemo(
+    () => entries.find((e) => e.id === detailEntryId) || null,
+    [entries, detailEntryId]
+  );
+
+  // O(1) index map for synonym/antonym cross-linking
+  const arabicIndexMap = useMemo(() => {
+    const map = new Map<string, WordEntry>();
+    for (const e of entries) {
+      const core = getMatchCore(e.word);
+      if (core && !map.has(core)) map.set(core, e);
+      if (e.wordPlain && !map.has(e.wordPlain)) map.set(e.wordPlain, e);
+    }
+    return map;
+  }, [entries]);
+
+  const findEntryByArabic = useCallback(
+    (arabicText: string): WordEntry | null => {
+      const core = getMatchCore(arabicText);
+      if (core && arabicIndexMap.has(core)) return arabicIndexMap.get(core)!;
+      const plain = stripHarakat(arabicText);
+      return (plain && arabicIndexMap.get(plain)) || null;
+    },
+    [arabicIndexMap]
+  );
+
+  const toggleTag = useCallback((tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  }, []);
+
+  const clearTags = useCallback(() => setSelectedTags([]), []);
+
+  const handleUpdateCustomSources = useCallback(
+    async (customList: PressSource[]) => {
+      await db.setMeta('custom_press_sources', customList);
+      setPressSources([...DEFAULT_PRESS_SOURCES, ...customList]);
+      showToast('Basın kaynakları güncellendi.');
+    },
+    [showToast]
+  );
+
+  const handleImportEntries = useCallback(
+    async (imported: WordEntry[]) => {
+      await db.replaceAllEntries(imported);
+      setEntries([...imported].sort((a, b) => b.createdAt - a.createdAt));
+      showToast(`${imported.length} kayıt başarıyla içe aktarıldı.`);
+    },
+    [showToast]
+  );
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white">
+      {/* TOP BAR (STRICT SWISS ARCHITECTURAL HEADER) */}
+      <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-app)] border-b-2 border-[var(--border-strong)]">
+        <div className="h-[3px] w-full flex">
+          <div className="w-2/3 bg-[var(--accent)]" />
+          <div className="w-1/3 bg-[var(--signal-red)]" />
+        </div>
+
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-6 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('daily')}
+              className="flex items-center gap-2.5 text-left group min-h-[44px]"
+              aria-label="Kelimat Ana Sayfa"
+            >
+              <span className="inline-flex items-stretch h-6 border border-[var(--border-strong)]">
+                <span className="w-2.5 bg-[var(--accent)]" />
+                <span className="w-1.5 bg-[var(--signal-red)]" />
+              </span>
+              <span className="font-bold tracking-[-0.03em] text-base sm:text-lg text-[var(--text-primary)] uppercase">
+                KELİMAT
+              </span>
+              <span className="hidden lg:inline font-mono-swiss text-[10px] px-1.5 py-0.5 border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                AR/TR
+              </span>
+            </button>
+
+            <nav className="hidden md:flex items-center h-14 border-l border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setActiveTab('daily')}
+                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-1.5 ${
+                  activeTab === 'daily'
+                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Günlük Akış
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('tags')}
+                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-1.5 ${
+                  activeTab === 'tags'
+                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Etiketler
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('anki')}
+                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-2 ${
+                  activeTab === 'anki'
+                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Tekrar
+                <span
+                  className={`font-mono-swiss text-[11px] px-1.5 py-0.5 font-semibold ${
+                    dueStats.totalDue > 0
+                      ? 'bg-[var(--signal-red)] text-white'
+                      : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {dueStats.totalDue}
+                </span>
+              </button>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-1 md:flex-initial justify-end">
+            {activeTab !== 'anki' && (
+              <div className="relative flex-1 max-w-xs">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Arapça / Türkçe ara..."
+                  className="w-full pl-8 pr-7 h-10 text-xs bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-app)] focus:outline-none transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Aramayı temizle"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setEditingEntry('new')}
+              className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-3 sm:px-3.5 h-10 min-w-[40px] text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              aria-label="Yeni Kelime Ekle"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
+              <span className="hidden sm:inline">Yeni Kayıt</span>
+            </button>
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallPWA}
+                className="h-10 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-[11px] font-mono-swiss font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                title="Kelimat uygulamasını cihazınıza kurun"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                <span className="hidden lg:inline">Yükle</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              className="h-10 w-10 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] bg-[var(--bg-app)] flex items-center justify-center transition-colors shrink-0"
+              title={darkMode ? 'Aydınlık Tema' : 'Karanlık Tema'}
+              aria-label={darkMode ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
+            >
+              {darkMode ? (
+                <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="h-10 w-10 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] bg-[var(--bg-app)] flex items-center justify-center transition-colors shrink-0"
+              title="YZ / Yedekleme / Kaynaklar"
+              aria-label="YZ, Yedekleme ve Basın Kaynakları"
+            >
+              <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* MAIN CONTENT AREA */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-12 pt-6">
+        {loading ? (
+          <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
+            VERİTABANI YÜKLENİYOR...
+          </div>
+        ) : activeTab === 'daily' ? (
+          <DailyFlowView
+            groupedByDate={groupedByDate}
+            totalCount={entries.length}
+            onSelectEntry={setDetailEntryId}
+          />
+        ) : activeTab === 'tags' ? (
+          <TagsView
+            entries={filteredEntries}
+            selectedTags={selectedTags}
+            onToggleTag={toggleTag}
+            onClearTags={clearTags}
+            onSelectEntry={setDetailEntryId}
+          />
+        ) : (
+          <Suspense
+            fallback={
+              <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
+                TEKRAR MODÜLÜ YÜKLENİYOR...
+              </div>
+            }
+          >
+            <AnkiReviewView
+              entries={entries}
+              dueStats={dueStats}
+              onUpdateEntry={handleUpdateEntrySilent}
+              onOpenLightbox={setLightboxBlob}
+            />
+          </Suspense>
+        )}
+      </main>
+
+      {/* MOBILE BOTTOM NAVIGATION */}
+      <nav
+        aria-label="Alt navigasyon"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-app)] border-t-2 border-[var(--border-strong)] grid grid-cols-3 divide-x divide-[var(--border-subtle)] pb-safe"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('daily')}
+          aria-current={activeTab === 'daily' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+            activeTab === 'daily'
+              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
+          }`}
+        >
+          <Calendar className="w-4 h-4" strokeWidth={activeTab === 'daily' ? 2.2 : 1.75} aria-hidden="true" />
+          Günlük
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('tags')}
+          aria-current={activeTab === 'tags' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+            activeTab === 'tags'
+              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
+          }`}
+        >
+          <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.2 : 1.75} aria-hidden="true" />
+          Etiketler
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('anki')}
+          aria-current={activeTab === 'anki' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+            activeTab === 'anki'
+              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            <Layers className="w-4 h-4" strokeWidth={activeTab === 'anki' ? 2.2 : 1.75} aria-hidden="true" />
+            {dueStats.totalDue > 0 && (
+              <span className="font-mono-swiss text-[10px] leading-none px-1.5 py-0.5 bg-[var(--signal-red)] text-white font-semibold">
+                {dueStats.totalDue}
+              </span>
+            )}
+          </div>
+          Tekrar
+        </button>
+      </nav>
+
+      {/* LAZY-LOADED MODALS */}
+      <Suspense fallback={null}>
+        {activeDetailEntry && (
+          <DetailIndexCardModal
+            entry={activeDetailEntry}
+            pressSources={pressSources}
+            findEntryByArabic={findEntryByArabic}
+            onJumpToEntry={setDetailEntryId}
+            onClose={() => setDetailEntryId(null)}
+            onEdit={() => setEditingEntry(activeDetailEntry)}
+            onDelete={() => handleDeleteEntry(activeDetailEntry.id)}
+            onUpdateEntry={handleUpdateEntrySilent}
+            onOpenLightbox={setLightboxBlob}
+            showToast={showToast}
+          />
+        )}
+
+        {editingEntry && (
+          <EntryFormModal
+            initialEntry={editingEntry === 'new' ? null : editingEntry}
+            pressSources={pressSources}
+            onClose={() => setEditingEntry(null)}
+            onSave={handleSaveEntry}
+            showToast={showToast}
+          />
+        )}
+
+        {showSettings && (
+          <SettingsModal
+            entries={entries}
+            pressSources={pressSources}
+            onUpdateCustomSources={handleUpdateCustomSources}
+            onImportEntries={handleImportEntries}
+            onClose={() => setShowSettings(false)}
+            showToast={showToast}
+          />
+        )}
+      </Suspense>
+
+      {/* LIGHTBOX OVERLAY */}
+      {lightboxBlob && (
+        <div
+          onClick={() => setLightboxBlob(null)}
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxBlob(null)}
+            className="absolute top-4 right-4 bg-[var(--bg-elevated)] text-[var(--text-primary)] p-2 border border-[var(--border-strong)]"
+            aria-label="Görseli kapat"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+          <BlobImage
+            blob={lightboxBlob}
+            className="max-w-full max-h-[90vh] object-contain border border-white"
+          />
+        </div>
+      )}
+
+      {/* CONFIRM MODAL */}
+      {confirmState && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] max-w-md w-full p-6">
+            <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--signal-red)] mb-2 font-semibold flex items-center gap-2">
+              <span className="w-2 h-2 bg-[var(--signal-red)] inline-block" />
+              ONAY GEREKLİ
+            </div>
+            <p className="text-sm text-[var(--text-primary)] mb-6 leading-relaxed">
+              {confirmState.message}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmState(null)}
+                className="px-4 min-h-[44px] text-xs font-semibold uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={confirmState.onConfirm}
+                className="px-4 min-h-[44px] text-xs font-semibold uppercase tracking-wider bg-[var(--signal-red)] text-white hover:bg-[var(--signal-red-hover)] transition-colors"
+              >
+                Sil
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TOAST */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-50 bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-2.5 text-xs font-mono-swiss border border-[var(--border-strong)] flex items-center gap-2"
+        >
+          <span className="w-2 h-2 bg-[var(--accent)]" />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

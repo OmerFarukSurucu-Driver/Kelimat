@@ -1,0 +1,703 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  Edit3,
+  ExternalLink,
+  Link2,
+  Loader2,
+  Newspaper,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { DOMAIN_TAGS } from '../constants/kelimat';
+import { enrichWordWithAI } from '../services/aiPressService';
+import type { PressContext, PressSource, WordEntry } from '../types/kelimat';
+import {
+  buildMarkedSourceUrl,
+  generateId,
+  highlightArabicSentence,
+  stripHarakat,
+} from '../utils/arabic';
+import ArticleReaderModal from './ArticleReaderModal';
+import { AudioPlayer, BlobImage } from './MediaWidgets';
+
+interface DetailIndexCardModalProps {
+  entry: WordEntry;
+  pressSources: PressSource[];
+  findEntryByArabic: (arabicText: string) => WordEntry | null;
+  onJumpToEntry: (id: string) => void;
+  onClose: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  onUpdateEntry: (entry: WordEntry) => Promise<void>;
+  onOpenLightbox: (blob: Blob) => void;
+  showToast: (msg: string) => void;
+}
+
+export default function DetailIndexCardModal({
+  entry,
+  pressSources,
+  findEntryByArabic,
+  onJumpToEntry,
+  onClose,
+  onEdit,
+  onDelete,
+  onUpdateEntry,
+  onOpenLightbox,
+  showToast,
+}: DetailIndexCardModalProps) {
+  const [showAddCtx, setShowAddCtx] = useState(false);
+  const [ctxSentence, setCtxSentence] = useState('');
+  const [ctxSource, setCtxSource] = useState("Şarku'l-Evsat");
+  const [ctxCategory, setCtxCategory] = useState('Basın');
+  const [ctxNote, setCtxNote] = useState('');
+  const [ctxUrl, setCtxUrl] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiInfo, setAiInfo] = useState('');
+  const [readerCtx, setReaderCtx] = useState<PressContext | null>(null);
+
+  const handleAutoEnrichDetail = async (onlyContexts = false) => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiInfo('');
+    try {
+      const res = await enrichWordWithAI({
+        word: entry.word,
+        meaning: entry.meaning,
+        forms: entry.morphology?.forms || '',
+        domains: pressSources.map((s) => s.domain),
+        onlyContexts,
+      });
+
+      const existingKeys = new Set(
+        (entry.contexts || []).map((c) => stripHarakat(c.sentence).slice(0, 36))
+      );
+      const freshContexts: PressContext[] = (res.data.contexts || [])
+        .filter((c) => !existingKeys.has(stripHarakat(c.sentence).slice(0, 36)))
+        .map((c) => ({
+          id: generateId(),
+          sentence: c.sentence,
+          source: c.source || 'Arap Basını',
+          category: c.category || 'Basın',
+          date: c.date || '',
+          url: c.url || '',
+          note: c.note || '',
+        }));
+
+      const canonicalWord =
+        !onlyContexts && res.data.canonicalWord ? res.data.canonicalWord : entry.word;
+
+      const updatedEntry: WordEntry = {
+        ...entry,
+        word: canonicalWord,
+        wordPlain: stripHarakat(canonicalWord),
+        contexts: [...freshContexts, ...(entry.contexts || [])],
+        ...(onlyContexts
+          ? {}
+          : {
+              typeTags: Array.isArray(res.data.typeTags)
+                ? res.data.typeTags
+                : entry.typeTags || [],
+              domainTags: Array.isArray(res.data.domainTags)
+                ? res.data.domainTags
+                : entry.domainTags || [],
+              nuance: entry.nuance || res.data.nuance || '',
+              morphology: {
+                root: res.data.morphology?.root || entry.morphology?.root || '',
+                forms: res.data.morphology?.forms || entry.morphology?.forms || '',
+                preposition:
+                  res.data.morphology?.preposition || entry.morphology?.preposition || '',
+              },
+              prepositionUsages:
+                res.data.prepositionUsages && res.data.prepositionUsages.length > 0
+                  ? res.data.prepositionUsages
+                  : entry.prepositionUsages || [],
+              synonyms:
+                entry.synonyms && entry.synonyms.length > 0
+                  ? entry.synonyms
+                  : res.data.synonyms || [],
+              antonyms:
+                entry.antonyms && entry.antonyms.length > 0
+                  ? entry.antonyms
+                  : res.data.antonyms || [],
+            }),
+      };
+
+      await onUpdateEntry(updatedEntry);
+      if (res.warning) setAiInfo(res.warning);
+      showToast(
+        freshContexts.length > 0
+          ? `${freshContexts.length} güncel basın örneği eklendi${!onlyContexts ? ' ve kart güncellendi' : ''}.`
+          : !onlyContexts
+          ? 'Kart analizi güncellendi (yeni benzersiz haber bulunamadı).'
+          : 'Yeni benzersiz basın örneği bulunamadı.'
+      );
+    } catch (err: unknown) {
+      setAiInfo(err instanceof Error ? err.message : 'YZ / Basın taraması başarısız oldu.');
+      showToast('Basın/YZ taraması başarısız oldu.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleAddContext = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ctxSentence.trim()) return;
+    const now = new Date();
+    const dateStr = `${String(now.getDate()).padStart(2, '0')}.${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}.${now.getFullYear()}`;
+
+    const newCtx: PressContext = {
+      id: generateId(),
+      sentence: ctxSentence.trim(),
+      source: ctxSource.trim() || 'Basın',
+      category: ctxCategory.trim(),
+      date: dateStr,
+      url: ctxUrl.trim(),
+      note: ctxNote.trim(),
+    };
+
+    await onUpdateEntry({
+      ...entry,
+      contexts: [newCtx, ...(entry.contexts || [])],
+    });
+
+    setCtxSentence('');
+    setCtxNote('');
+    setCtxUrl('');
+    setShowAddCtx(false);
+    showToast('Basın bağlamı karta eklendi.');
+  };
+
+  const handleDeleteContext = async (ctxId: string) => {
+    await onUpdateEntry({
+      ...entry,
+      contexts: (entry.contexts || []).filter((c) => c.id !== ctxId),
+    });
+    showToast('Bağlam örneği kaldırıldı.');
+  };
+
+  const buildPressUrl = (source: PressSource) => {
+    const cleanQuery = entry.word
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/\s+(بـ|لـ)\s*$/u, '')
+      .trim();
+    const encoded = encodeURIComponent(cleanQuery);
+
+    if (source.type === 'youglish') {
+      return `https://youglish.com/pronounce/${encoded}/arabic`;
+    }
+    if (source.type === 'reverso') {
+      return `https://context.reverso.net/translation/arabic-english/${encoded}`;
+    }
+    return `https://www.google.com/search?q=site:${source.domain}+%22${encoded}%22`;
+  };
+
+  const allTags = [...(entry.typeTags || []), ...(entry.domainTags || [])];
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-40 bg-black/65 flex items-end md:items-center justify-center md:p-6 overflow-y-auto"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[var(--bg-elevated)] border-t md:border border-[var(--border-strong)] w-full md:max-w-3xl max-h-[94vh] md:max-h-[90vh] flex flex-col overflow-hidden"
+      >
+        {/* CELL 1: HEADER CELL */}
+        <div className="p-5 sm:p-6 border-b border-[var(--border-strong)] bg-[var(--bg-elevated)] flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-secondary)]">
+              <span>{entry.dateKey}</span>
+              <span>•</span>
+              <span>SRS: {(entry.srs?.status || 'new').toUpperCase()}</span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAutoEnrichDetail(false)}
+                disabled={aiBusy}
+                className="px-2.5 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-[11px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors"
+                title="Mazi, kök, harf-i cer ve güncel basından örnek çek"
+              >
+                {aiBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">YZ Etiketle & Çek</span>
+              </button>
+              <button
+                type="button"
+                onClick={onEdit}
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)]"
+                title="Düzenle"
+                aria-label="Kaydı düzenle"
+              >
+                <Edit3 className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--signal-red)] hover:text-[var(--signal-red)] text-[var(--text-primary)] transition-colors"
+                title="Sil"
+                aria-label="Kaydı sil"
+              >
+                <Trash2 className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-strong)] bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ml-1 transition-opacity"
+                title="Kapat (Esc)"
+                aria-label="Kartı kapat"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {entry.audioBlob && <AudioPlayer blob={entry.audioBlob} />}
+              {allTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="text-[11px] font-mono-swiss uppercase px-2 py-0.5 border border-[var(--border-strong)] text-[var(--text-primary)]"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+            <h2 className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)] ml-auto">
+              {entry.word}
+            </h2>
+          </div>
+        </div>
+
+        {/* SCROLLABLE BODY */}
+        <div className="overflow-y-auto flex-1 divide-y divide-[var(--border-strong)]">
+          {/* CELL 2: MIDDLE 2-COLUMN CELL */}
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)]">
+            {/* Left: Meaning, Nuance, Morphology */}
+            <div className="p-5 sm:p-6 space-y-4">
+              <div>
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-1">
+                  TÜRKÇE ANLAM
+                </div>
+                <div className="text-base font-semibold text-[var(--text-primary)]">
+                  {entry.meaning}
+                </div>
+                {entry.nuance && (
+                  <p className="mt-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {entry.nuance}
+                  </p>
+                )}
+              </div>
+
+              {(entry.morphology?.root ||
+                entry.morphology?.forms ||
+                entry.morphology?.preposition) && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-3 text-xs">
+                  {entry.morphology?.root && (
+                    <div>
+                      <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
+                        KÖK (جذر)
+                      </span>
+                      <span className="font-arabic text-base font-medium">
+                        {entry.morphology.root}
+                      </span>
+                    </div>
+                  )}
+                  {entry.morphology?.preposition && (
+                    <div>
+                      <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
+                        HARF-İ CER
+                      </span>
+                      <span className="font-arabic text-base font-medium text-[var(--accent-text)]">
+                        {entry.morphology.preposition}
+                      </span>
+                    </div>
+                  )}
+                  {entry.morphology?.forms && (
+                    <div className="col-span-2">
+                      <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
+                        ÇEKİM / ÇOĞUL
+                      </span>
+                      <span className="font-arabic text-base font-medium">
+                        {entry.morphology.forms}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {entry.prepositionUsages && entry.prepositionUsages.length > 0 && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                  <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
+                    HARF-İ CER KULLANIMLARI & ANLAMLARI
+                  </div>
+                  <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
+                    {entry.prepositionUsages.map((u, idx) => (
+                      <div
+                        key={idx}
+                        className="px-3 py-2 bg-[var(--bg-surface)] flex items-baseline justify-between gap-3"
+                      >
+                        <span className="text-xs text-[var(--text-primary)] leading-snug">
+                          {u.meaning || '—'}
+                        </span>
+                        <span className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0 px-2 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                          {u.preposition}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Right: Synonyms, Antonyms & Photo */}
+            <div className="p-5 sm:p-6 space-y-4 bg-[var(--bg-surface)]/40">
+              <div>
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                  ≈ المرادف (EŞ ANLAMLI)
+                </div>
+                {entry.synonyms && entry.synonyms.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
+                    {entry.synonyms.map((syn, idx) => {
+                      const linked = findEntryByArabic(syn);
+                      if (linked && linked.id !== entry.id) {
+                        return (
+                          <button
+                            type="button"
+                            key={idx}
+                            onClick={() => onJumpToEntry(linked.id)}
+                            className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5"
+                            title="Arşivdeki karta git"
+                          >
+                            <span>{syn}</span>
+                            <Link2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        );
+                      }
+                      return (
+                        <span
+                          key={idx}
+                          className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                        >
+                          {syn}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="font-mono-swiss text-xs text-[var(--text-secondary)]">—</span>
+                )}
+              </div>
+
+              <div>
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                  ≠ الضد (ZIT ANLAMLI)
+                </div>
+                {entry.antonyms && entry.antonyms.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
+                    {entry.antonyms.map((ant, idx) => {
+                      const linked = findEntryByArabic(ant);
+                      if (linked && linked.id !== entry.id) {
+                        return (
+                          <button
+                            type="button"
+                            key={idx}
+                            onClick={() => onJumpToEntry(linked.id)}
+                            className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5"
+                            title="Arşivdeki karta git"
+                          >
+                            <span>{ant}</span>
+                            <Link2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        );
+                      }
+                      return (
+                        <span
+                          key={idx}
+                          className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        >
+                          {ant}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="font-mono-swiss text-xs text-[var(--text-secondary)]">—</span>
+                )}
+              </div>
+
+              {entry.imageBlob && (
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                    EKLİ FOTOĞRAF (BÜYÜTMEK İÇİN TIKLA)
+                  </div>
+                  <BlobImage
+                    blob={entry.imageBlob}
+                    onClick={() => onOpenLightbox(entry.imageBlob!)}
+                    className="w-full h-36 object-cover border border-[var(--border-strong)] cursor-zoom-in"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* CELL 3: HYBRID PRESS & MAGAZINE CONTEXTS */}
+          <div className="p-5 sm:p-6 bg-[var(--bg-elevated)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="font-mono-swiss text-xs font-semibold uppercase tracking-widest text-[var(--text-primary)] flex items-center gap-2">
+                <Newspaper className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
+                BASIN & DERGİ BAĞLAMLARI ({(entry.contexts || []).length})
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleAutoEnrichDetail(true)}
+                  disabled={aiBusy}
+                  className="px-2.5 py-1.5 text-xs font-mono-swiss uppercase bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {aiBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  Basından Otomatik Çek
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCtx((v) => !v)}
+                  className="px-2.5 py-1.5 text-xs font-mono-swiss uppercase border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
+                >
+                  {showAddCtx ? 'Kapat' : '+ Manuel'}
+                </button>
+              </div>
+            </div>
+
+            {aiInfo && (
+              <div className="mb-4 p-2.5 border-l-[3px] border-[var(--accent)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]">
+                {aiInfo}
+              </div>
+            )}
+
+            <div className="mb-5 p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                GÜNCEL BASINDA TEK TIKLA ARA
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {pressSources.map((src) => (
+                  <a
+                    key={src.id}
+                    href={buildPressUrl(src)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors"
+                  >
+                    <span>{src.name}</span>
+                    <ExternalLink className="w-3 h-3 text-[var(--text-secondary)]" strokeWidth={1.5} aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            {showAddCtx && (
+              <form
+                onSubmit={handleAddContext}
+                className="mb-6 p-4 border border-[var(--border-strong)] bg-[var(--bg-surface)] space-y-3"
+              >
+                <div>
+                  <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                    ARAPÇA BASIN / DERGİ CÜMLESİ *
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    dir="rtl"
+                    value={ctxSentence}
+                    onChange={(e) => setCtxSentence(e.target.value)}
+                    placeholder="Gazeteden kopyaladığınız cümleyi buraya yapıştırın..."
+                    className="w-full p-2.5 font-arabic text-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                      KAYNAK
+                    </label>
+                    <input
+                      type="text"
+                      list="press-source-suggestions"
+                      value={ctxSource}
+                      onChange={(e) => setCtxSource(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                    <datalist id="press-source-suggestions">
+                      {pressSources.map((s) => (
+                        <option key={s.id} value={s.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                      KATEGORİ
+                    </label>
+                    <select
+                      value={ctxCategory}
+                      onChange={(e) => setCtxCategory(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                    >
+                      {DOMAIN_TAGS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                      HABER LİNKİ (OPSİYONEL)
+                    </label>
+                    <input
+                      type="url"
+                      value={ctxUrl}
+                      onChange={(e) => setCtxUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                    TÜRKÇE KULLANIM / NÜANS NOTU
+                  </label>
+                  <input
+                    type="text"
+                    value={ctxNote}
+                    onChange={(e) => setCtxNote(e.target.value)}
+                    placeholder="Örn: Burada olumsuz yapıyla 'boşuna' anlamında kullanılmış..."
+                    className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+                  >
+                    Bağlamı Kaydet
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!entry.contexts || entry.contexts.length === 0 ? (
+              <div className="py-6 text-center border border-[var(--border-subtle)] font-mono-swiss text-xs text-[var(--text-secondary)]">
+                HENÜZ KAYITLI BASIN BAĞLAMI YOK
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                {entry.contexts.map((ctx) => {
+                  const segments = highlightArabicSentence(
+                    ctx.sentence,
+                    entry.word,
+                    entry.morphology?.forms || ''
+                  );
+                  return (
+                    <div key={ctx.id} className="py-4 group">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex flex-wrap items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-secondary)]">
+                          {ctx.category && (
+                            <span className="px-1.5 py-0.5 border border-[var(--border-subtle)] text-[var(--text-primary)] uppercase text-[10px]">
+                              {ctx.category}
+                            </span>
+                          )}
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            {ctx.source}
+                          </span>
+                          {ctx.date && <span>• {ctx.date}</span>}
+                          {ctx.url && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setReaderCtx(ctx)}
+                                className="px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
+                                title="Haberi Kelimat içinde hedef kelime işaretli olarak oku"
+                              >
+                                <BookOpen className="w-3 h-3" aria-hidden="true" />
+                                İşaretli Oku
+                              </button>
+                              <a
+                                href={buildMarkedSourceUrl(
+                                  ctx.url,
+                                  ctx.sentence,
+                                  entry.word,
+                                  entry.morphology?.forms || ''
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5"
+                                title="Gazete sayfasını ilgili cümle işaretli aç"
+                              >
+                                Kaynak <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContext(ctx.id)}
+                          className="opacity-0 group-hover:opacity-100 text-[var(--text-secondary)] hover:text-[var(--signal-red)] p-1 transition-opacity"
+                          title="Bağlamı sil"
+                          aria-label="Bağlamı sil"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <p className="font-arabic text-xl text-[var(--text-primary)] leading-loose">
+                        {segments.map((seg, i) =>
+                          seg.match ? (
+                            <mark
+                              key={i}
+                              className="bg-[var(--accent)]/15 text-[var(--text-primary)] border-b-2 border-[var(--accent)] px-1"
+                            >
+                              {seg.text}
+                            </mark>
+                          ) : (
+                            <span key={i}>{seg.text}</span>
+                          )
+                        )}
+                      </p>
+
+                      {ctx.note && (
+                        <p className="mt-2 text-xs text-[var(--text-secondary)] border-l-2 border-[var(--border-subtle)] pl-3">
+                          {ctx.note}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {readerCtx && (
+        <ArticleReaderModal
+          ctx={readerCtx}
+          word={entry.word}
+          forms={entry.morphology?.forms || ''}
+          onClose={() => setReaderCtx(null)}
+        />
+      )}
+    </div>
+  );
+}
