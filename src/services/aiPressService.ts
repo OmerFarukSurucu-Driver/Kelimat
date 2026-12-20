@@ -106,6 +106,13 @@ export function mergeDomainTagsPreservingCurriculum(
   return Array.from(new Set([...curriculumTags, ...aiDomains]));
 }
 
+function sanitizeApiKey(raw: string): string {
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF\r\n\t\s]+/g, '')
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
+}
+
 function buildDirectGeminiRequest(
   apiKey: string,
   modelId: string,
@@ -114,7 +121,7 @@ function buildDirectGeminiRequest(
   url: string;
   headers: Record<string, string>;
 } {
-  const cleanKey = apiKey.trim();
+  const cleanKey = sanitizeApiKey(apiKey);
   if (provider === 'vertex') {
     return {
       url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelId}:generateContent`,
@@ -127,11 +134,38 @@ function buildDirectGeminiRequest(
   };
 }
 
+async function discoverClientFlashModels(apiKey: string, preferred: string): Promise<string[]> {
+  const baseChain = Array.from(
+    new Set([preferred, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'].filter(Boolean))
+  );
+  try {
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': sanitizeApiKey(apiKey) },
+    });
+    if (!resp.ok) return baseChain;
+    const json = await resp.json();
+    const live: string[] = (Array.isArray(json?.models) ? json.models : [])
+      .filter(
+        (m: any) =>
+          typeof m?.name === 'string' &&
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          /flash/i.test(m.name) &&
+          !/audio|tts|image|vision|live|embedding|thinking-exp|computer-use|robotics/i.test(m.name)
+      )
+      .map((m: any) => String(m.name).replace(/^models\//, ''))
+      .sort((a: string, b: string) => b.localeCompare(a));
+    return Array.from(new Set([...baseChain, ...live]));
+  } catch {
+    return baseChain;
+  }
+}
+
 export async function testGeminiConnection(
   apiKey: string,
   model?: string
 ): Promise<{ ok: boolean; model?: string; error?: string }> {
-  const trimmedKey = apiKey.trim();
+  const trimmedKey = sanitizeApiKey(apiKey);
   const targetModel = model || getSavedGeminiModel();
   if (!trimmedKey) {
     return { ok: false, error: 'Lütfen önce bir Gemini API anahtarı yapıştırın.' };
@@ -153,50 +187,74 @@ export async function testGeminiConnection(
     }
   }
 
-  // Direct mobile / static PWA test
+  // Direct mobile / static GitHub Pages test (with live multi-model fallback)
+  const modelsToTry = await discoverClientFlashModels(trimmedKey, targetModel);
   const providersToTry: Array<'aistudio' | 'vertex'> = trimmedKey.startsWith('AQ.')
     ? ['aistudio', 'vertex']
     : ['aistudio'];
   let firstError = '';
-  for (const provider of providersToTry) {
-    try {
-      const reqInfo = buildDirectGeminiRequest(trimmedKey, targetModel, provider);
-      const resp = await fetch(reqInfo.url, {
-        method: 'POST',
-        headers: reqInfo.headers,
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
-          generationConfig: { maxOutputTokens: 8, temperature: 0 },
-        }),
-      });
-      if (resp.ok) {
-        return {
-          ok: true,
-          model:
-            provider === 'vertex'
-              ? `Vertex AI Express (${targetModel})`
-              : `Google AI Studio (${targetModel})`,
-        };
-      }
-      const txt = await resp.text();
-      let gMsg = '';
+  let sawRateLimit = false;
+
+  outerTest: for (const provider of providersToTry) {
+    if (provider === 'vertex' && sawRateLimit) break;
+    for (const modelId of modelsToTry) {
       try {
-        gMsg = String(JSON.parse(txt)?.error?.message || '').trim();
-      } catch {
-        gMsg = '';
-      }
-      if (!firstError) {
+        const reqInfo = buildDirectGeminiRequest(trimmedKey, modelId, provider);
+        const resp = await fetch(reqInfo.url, {
+          method: 'POST',
+          headers: reqInfo.headers,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+            generationConfig: { maxOutputTokens: 8, temperature: 0 },
+          }),
+        });
+        if (resp.ok) {
+          return {
+            ok: true,
+            model:
+              provider === 'vertex'
+                ? `Vertex AI Express (${modelId})`
+                : `Google AI Studio (${modelId})`,
+          };
+        }
+        const txt = await resp.text();
+        let gMsg = '';
+        try {
+          gMsg = String(JSON.parse(txt)?.error?.message || '').trim();
+        } catch {
+          gMsg = '';
+        }
         if (resp.status === 400 && txt.includes('API_KEY_INVALID')) {
-          firstError = 'API anahtarı geçersiz.';
-        } else if (resp.status === 429) {
-          firstError = 'Ücretsiz kota geçici olarak dolu (429). 1 dk bekleyin.';
-        } else {
+          if (!firstError) {
+            firstError = 'API anahtarı geçersiz. Google AI Studio’daki aktif anahtarı eksiksiz kopyalayıp tekrar deneyin.';
+          }
+          continue outerTest;
+        }
+        if (resp.status === 401) {
+          if (!firstError) {
+            firstError =
+              'API anahtarı geçersiz (401). Göz simgesinden anahtarın tam yapıştığını (boşluk/tırnak olmadığını) ve Google AI Studio’da hâlâ aktif olduğunu kontrol edin.';
+          }
+          continue outerTest;
+        }
+        if (resp.status === 403) {
+          if (!firstError) {
+            firstError = `Erişim reddedildi (403)${gMsg ? `: ${gMsg}` : '.'}`;
+          }
+          continue outerTest;
+        }
+        if (resp.status === 429) {
+          sawRateLimit = true;
+          firstError = 'Ücretsiz dakikalık/günlük hız sınırı dolu (429). 15–30 sn bekleyip tekrar deneyin.';
+          continue;
+        }
+        if (!firstError) {
           firstError = `Bağlantı hatası (${resp.status})${gMsg ? `: ${gMsg}` : '.'}`;
         }
-      }
-    } catch (err: unknown) {
-      if (!firstError) {
-        firstError = err instanceof Error ? err.message : 'Bağlantı kurulamadı.';
+      } catch (err: unknown) {
+        if (!firstError) {
+          firstError = err instanceof Error ? err.message : 'Bağlantı kurulamadı.';
+        }
       }
     }
   }
@@ -205,7 +263,7 @@ export async function testGeminiConnection(
 
 export function getSavedGeminiKey(): string {
   try {
-    return localStorage.getItem(API_KEY_STORAGE) || '';
+    return sanitizeApiKey(localStorage.getItem(API_KEY_STORAGE) || '');
   } catch {
     return '';
   }
@@ -213,7 +271,7 @@ export function getSavedGeminiKey(): string {
 
 export function saveGeminiKey(key: string): void {
   try {
-    const trimmed = key.trim();
+    const trimmed = sanitizeApiKey(key);
     if (trimmed) localStorage.setItem(API_KEY_STORAGE, trimmed);
     else localStorage.removeItem(API_KEY_STORAGE);
   } catch {
@@ -401,53 +459,72 @@ YALNIZCA geçerli JSON döndür:
 }`;
 
   const selectedModel = getSavedGeminiModel();
-  const isGemma = selectedModel.toLowerCase().startsWith('gemma');
-  const useSearch = !isGemma && !isDua && !isMeselOrTabir;
-  const mobileGenConfig: Record<string, unknown> = { temperature: 0.15, maxOutputTokens: 2048 };
-  if (!isGemma && selectedModel.startsWith('gemini-2.5')) {
-    mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
-  if (!isGemma && !useSearch) {
-    mobileGenConfig.responseMimeType = 'application/json';
-  }
-  const mobilePayload: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: mobileGenConfig,
-  };
-  if (useSearch) {
-    mobilePayload.tools = [{ google_search: {} }];
-  }
+  const modelsToTry = await discoverClientFlashModels(apiKey, selectedModel);
+  const providersToTry: Array<'aistudio' | 'vertex'> = apiKey.trim().startsWith('AQ.')
+    ? ['aistudio', 'vertex']
+    : ['aistudio'];
 
-  const providersToTry: Array<'aistudio' | 'vertex'> =
-    !isGemma && apiKey.trim().startsWith('AQ.') ? ['aistudio', 'vertex'] : ['aistudio'];
   let resp: Response | null = null;
-  for (const provider of providersToTry) {
-    const reqInfo = buildDirectGeminiRequest(apiKey, selectedModel, provider);
-    let attempt = await fetch(reqInfo.url, {
-      method: 'POST',
-      headers: reqInfo.headers,
-      body: JSON.stringify(mobilePayload),
-    });
-    if (!attempt.ok && useSearch && (attempt.status === 429 || attempt.status === 400 || attempt.status === 403)) {
-      const noSearchGenConfig = { ...mobileGenConfig, responseMimeType: 'application/json' };
-      const noSearchPayload = {
-        contents: mobilePayload.contents,
-        generationConfig: noSearchGenConfig,
+  let sawRateLimit = false;
+
+  outerEnrich: for (const provider of providersToTry) {
+    if (provider === 'vertex' && sawRateLimit) break;
+    for (const modelId of modelsToTry) {
+      const isGemma = modelId.toLowerCase().startsWith('gemma');
+      if (provider === 'vertex' && isGemma) continue;
+      const useSearch = !isGemma && !isDua && !isMeselOrTabir;
+      const mobileGenConfig: Record<string, unknown> = { temperature: 0.15, maxOutputTokens: 2048 };
+      if (!isGemma && modelId.startsWith('gemini-2.5')) {
+        mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+      if (!isGemma && !useSearch) {
+        mobileGenConfig.responseMimeType = 'application/json';
+      }
+      const mobilePayload: Record<string, unknown> = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: mobileGenConfig,
       };
-      attempt = await fetch(reqInfo.url, {
+      if (useSearch) {
+        mobilePayload.tools = [{ google_search: {} }];
+      }
+
+      const reqInfo = buildDirectGeminiRequest(apiKey, modelId, provider);
+      let attempt = await fetch(reqInfo.url, {
         method: 'POST',
         headers: reqInfo.headers,
-        body: JSON.stringify(noSearchPayload),
+        body: JSON.stringify(mobilePayload),
       });
+      if (!attempt.ok && useSearch && (attempt.status === 429 || attempt.status === 400 || attempt.status === 403)) {
+        const noSearchGenConfig = { ...mobileGenConfig, responseMimeType: 'application/json' };
+        attempt = await fetch(reqInfo.url, {
+          method: 'POST',
+          headers: reqInfo.headers,
+          body: JSON.stringify({
+            contents: mobilePayload.contents,
+            generationConfig: noSearchGenConfig,
+          }),
+        });
+      }
+      resp = attempt;
+      if (attempt.ok) break outerEnrich;
+      if (attempt.status === 429) {
+        sawRateLimit = true;
+        continue;
+      }
+      if (attempt.status === 401 || attempt.status === 403) {
+        continue outerEnrich;
+      }
     }
-    resp = attempt;
-    if (attempt.ok) break;
-    if (attempt.status === 429) break;
-    if (attempt.status !== 400 && attempt.status !== 401 && attempt.status !== 403) break;
   }
 
   if (!resp || !resp.ok) {
-    throw new Error(`Gemini API hatası (${resp?.status || 'ağ'})`);
+    throw new Error(
+      resp?.status === 401
+        ? 'API anahtarı geçersiz (401). Ayarlar’daki göz simgesinden anahtarı kontrol edin.'
+        : resp?.status === 429
+        ? 'Ücretsiz dakikalık/günlük hız sınırı dolu (429). 15–30 sn bekleyip tekrar deneyin.'
+        : `Gemini API hatası (${resp?.status || 'ağ'})`
+    );
   }
 
   const rawJson = await resp.json();

@@ -3,6 +3,8 @@ import {
   Check,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Sparkles,
@@ -63,6 +65,7 @@ export default function SettingsModal({
 
   // AI & Free Tier Settings
   const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
+  const [showKey, setShowKey] = useState(false);
   const [geminiModel, setGeminiModel] = useState(() => getSavedGeminiModel());
   const [apiBaseUrl, setApiBaseUrl] = useState(() => getApiBaseUrl());
   const [autoEnrich, setAutoEnrich] = useState(() => getAutoEnrichPref());
@@ -410,13 +413,26 @@ export default function SettingsModal({
             )}
 
             <div className="flex gap-1.5">
-              <input
-                type="password"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="Gemini / Vertex API Anahtarı (AIza... veya AQ....)"
-                className="flex-1 px-3 py-2 text-xs font-mono-swiss bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
-              />
+              <div className="relative flex-1">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={geminiKey}
+                  onChange={(e) => setGeminiKey(e.target.value)}
+                  placeholder="Gemini API Anahtarı (AIza... veya AQ....)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full pl-3 pr-9 py-2 text-xs font-mono-swiss bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  title={showKey ? 'Anahtarı gizle' : 'Anahtarı göster'}
+                  aria-label={showKey ? 'API anahtarını gizle' : 'API anahtarını göster'}
+                >
+                  {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
               <button
                 type="button"
                 disabled={testing || !geminiKey.trim()}
