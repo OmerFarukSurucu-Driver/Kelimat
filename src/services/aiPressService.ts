@@ -1,6 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
-import { getTodayDateKey, highlightArabicSentence, isRealArticleUrl } from '../utils/arabic';
+import {
+  getMatchCore,
+  getTodayDateKey,
+  highlightArabicSentence,
+  isRealArticleUrl,
+  stripHarakat,
+} from '../utils/arabic';
 
 export interface EnrichedPressContext {
   sentence: string;
@@ -387,9 +393,200 @@ function extractJsonBlock(text: string): Record<string, unknown> | null {
   }
 }
 
+function resolveClientSourceName(rawUrl: string): string {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./, '').toLowerCase();
+    const known: Record<string, string> = {
+      'aljazeera.net': 'El-Cezire',
+      'aawsat.com': "Şarku'l-Evsat",
+      'alaraby.co.uk': 'El-Arabi el-Cedid',
+      'bbc.com': 'BBC Arabic',
+      'skynewsarabia.com': 'Sky News Arabia',
+      'france24.com': 'France 24 Arabic',
+      'arabic.rt.com': 'RT Arabic',
+      'alquds.co.uk': 'El-Kuds el-Arabi',
+      'alarabiya.net': 'El-Arabiye',
+      'asharq.com': 'Eş-Şark News',
+      'independentarabia.com': 'Independent Arabia',
+      'alhurra.com': 'El-Hurra',
+      'dw.com': 'DW Arabic',
+      'almajalla.com': 'El-Mecelle',
+      'aldohamagazine.com': 'El-Doha',
+      'youm7.com': 'El-Yevm es-Sabi',
+      'almasryalyoum.com': 'El-Mısri el-Yevm',
+      'okaz.com.sa': 'Ukaz',
+      'alkhaleej.ae': 'El-Halic',
+      'albayan.ae': 'El-Beyan',
+      'raya.com': 'Er-Raye',
+      'msn.com': 'MSN Arapça',
+      'kurdistan24.net': 'Kurdistan 24',
+    };
+    for (const [domain, name] of Object.entries(known)) {
+      if (host === domain || host.endsWith(`.${domain}`)) return name;
+    }
+    return host;
+  } catch {
+    return 'Arap Basını';
+  }
+}
+
+function formatRssDateTR(rawDate?: string): string {
+  if (!rawDate) return '';
+  const dt = new Date(rawDate.replace(' ', 'T'));
+  if (Number.isNaN(dt.getTime())) return '';
+  const d = String(dt.getDate()).padStart(2, '0');
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  return `${d}.${m}.${dt.getFullYear()}`;
+}
+
+function cleanHtmlToArabicText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildClientSearchQueries(word: string, forms = ''): string[] {
+  const queries = new Set<string>();
+  const stripDiacriticsOnly = (s: string) =>
+    s
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/ج\.\s*[^\s،,]+/g, ' ')
+      .replace(/\s+(بـ|لـ)\s*$/u, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const mainClean = stripDiacriticsOnly(word.split(/[،,]/)[0] || word);
+  if (mainClean.length >= 2) queries.add(mainClean);
+
+  const core = getMatchCore(word);
+  if (core.length >= 2) queries.add(core);
+
+  if (forms) {
+    for (const part of forms.split(/[/،,\-|]+/)) {
+      const cleaned = stripDiacriticsOnly(part);
+      if (cleaned.length >= 3 && !cleaned.includes(' ')) {
+        queries.add(cleaned);
+        if (queries.size >= 3) break;
+      }
+    }
+  }
+  return Array.from(queries).slice(0, 3);
+}
+
 /**
- * Direct client-side Gemini fallback for standalone mobile APK / static PWA
- * (runs with the same 100 words/day cap, Mazi normalization, root, harf-i cer & strict tagging).
+ * Fetches REAL live Arabic newspaper sentences directly in the browser (works on GitHub Pages & APK!)
+ * using CORS-enabled Bing News Arabic RSS + Google News Arabic RSS via rss2json,
+ * strictly verifying every sentence contains the target Arabic word/conjugation.
+ */
+async function fetchLiveArabicPressFromBrowser(
+  word: string,
+  forms = ''
+): Promise<EnrichedPressContext[]> {
+  const queries = buildClientSearchQueries(word, forms);
+  if (queries.length === 0) return [];
+
+  const rssUrls: string[] = [];
+  for (const q of queries.slice(0, 2)) {
+    rssUrls.push(`https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&setlang=ar`);
+  }
+  rssUrls.push(
+    `https://news.google.com/rss/search?q=${encodeURIComponent(queries[0])}&hl=ar&gl=EG&ceid=EG:ar`
+  );
+
+  const results: EnrichedPressContext[] = [];
+  const seenUrls = new Set<string>();
+  const seenSentences = new Set<string>();
+
+  await Promise.all(
+    rssUrls.map(async (rssUrl) => {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5500);
+        const resp = await fetch(
+          `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`,
+          { signal: ctrl.signal }
+        );
+        clearTimeout(timer);
+        if (!resp.ok) return;
+        const json = await resp.json();
+        if (json?.status !== 'ok' || !Array.isArray(json?.items)) return;
+
+        for (const item of json.items) {
+          if (results.length >= 3) break;
+
+          // Unwrap Bing redirect URL to get the direct real newspaper article URL
+          let realUrl = String(item?.link || '').trim();
+          try {
+            const parsedLink = new URL(realUrl);
+            const unwrapped = parsedLink.searchParams.get('url');
+            if (unwrapped && unwrapped.startsWith('http')) realUrl = unwrapped;
+          } catch {
+            // keep original link
+          }
+          if (!isRealArticleUrl(realUrl) || seenUrls.has(realUrl)) continue;
+
+          const descText = cleanHtmlToArabicText(String(item?.description || ''));
+          const titleText = cleanHtmlToArabicText(String(item?.title || ''));
+          const combinedCandidates: string[] = [];
+
+          // Prefer full Arabic sentences from the article excerpt/description first
+          if (descText.length >= 25) {
+            const splitSentences = descText
+              .split(/(?<=[.!؟。])\s+/)
+              .map((s) => s.replace(/\.{3,}$|…$/, '').trim())
+              .filter((s) => s.length >= 25 && (s.match(/[\u0600-\u06FF]/g) || []).length >= 12);
+            combinedCandidates.push(...splitSentences);
+            if (splitSentences.length === 0) {
+              combinedCandidates.push(descText.replace(/\.{3,}$|…$/, '').trim());
+            }
+          }
+          if (titleText.length >= 20) {
+            combinedCandidates.push(titleText);
+          }
+
+          let matchedSentence = '';
+          for (const cand of combinedCandidates) {
+            if (cand.length > 340) continue;
+            if (highlightArabicSentence(cand, word, forms).some((seg) => seg.match)) {
+              matchedSentence = cand;
+              break;
+            }
+          }
+          if (!matchedSentence) continue;
+
+          const dedupeKey = stripHarakat(matchedSentence).slice(0, 40);
+          if (seenSentences.has(dedupeKey)) continue;
+
+          seenUrls.add(realUrl);
+          seenSentences.add(dedupeKey);
+
+          results.push({
+            sentence: matchedSentence,
+            source: resolveClientSourceName(realUrl),
+            category: '',
+            date: formatRssDateTR(item?.pubDate),
+            url: realUrl,
+            note: 'Güncel Arap basınından canlı çekilen doğrulanmış haber cümlesi.',
+          });
+        }
+      } catch {
+        // Ignore individual RSS timeout
+      }
+    })
+  );
+
+  return results.slice(0, 3);
+}
+
+/**
+ * Direct client-side Gemini + live Arabic press pipeline for GitHub Pages / standalone mobile APK
+ * (Priority 1: real live Arabic media; Priority 2: Gemini google_search; Priority 3: literary/Fusha AI).
  */
 async function directMobileGeminiEnrich(params: {
   word: string;
@@ -402,13 +599,25 @@ async function directMobileGeminiEnrich(params: {
   const apiKey = getSavedGeminiKey();
   const quotaBefore = getClientDailyQuota();
 
+  const lowerTags = (params.typeTags || []).map((t) => t.toLocaleLowerCase('tr-TR'));
+  const isDua = lowerTags.some((t) => t.includes('dua') || t.includes('nezaket'));
+  const isMesel = lowerTags.some((t) => t.includes('mesel'));
+  const isMeselOrTabir = isMesel || lowerTags.some((t) => t.includes('tabir') || t.includes('kalıp'));
+
+  // Step 1: ALWAYS fetch real live Arabic press FIRST (unless Dua/Nezaket) — $0, works on GitHub Pages!
+  const preFetchedPress = isDua
+    ? []
+    : await fetchLiveArabicPressFromBrowser(params.word, params.forms || '');
+
   if (!apiKey) {
     return {
       mode: 'press-live-fallback',
       quota: quotaBefore,
       warning:
-        'Mobil bağımsız modda otomatik mazi/kök/harf-i cer ve canlı basın cümlesi için Ayarlar’dan Gemini API anahtarı (veya uzak sunucu adresi) girin.',
-      data: { contexts: [] },
+        preFetchedPress.length > 0
+          ? 'Güncel Arap basınından canlı örnekler çekildi. Tam mazi/kök/harf-i cer analizi ve edebi bağlamlar için Ayarlar’dan ücretsiz Gemini API anahtarı ekleyebilirsiniz.'
+          : 'Güncel basında bu ifade için eşleşme bulunamadı. Edebi/Fusha bağlam ve tam morfoloji analizi için Ayarlar’dan ücretsiz Gemini API anahtarı girin.',
+      data: { contexts: preFetchedPress },
     };
   }
 
@@ -416,8 +625,8 @@ async function directMobileGeminiEnrich(params: {
     return {
       mode: 'press-live-fallback',
       quota: quotaBefore,
-      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik YZ kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Ek maliyet oluşmaması için YZ durduruldu.`,
-      data: { contexts: [] },
+      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik YZ kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Canlı basın örnekleri kullanıldı.`,
+      data: { contexts: preFetchedPress },
     };
   }
 
@@ -426,26 +635,31 @@ async function directMobileGeminiEnrich(params: {
     .slice(0, 6)
     .join(', ');
 
-  const lowerTags = (params.typeTags || []).map((t) => t.toLocaleLowerCase('tr-TR'));
-  const isDua = lowerTags.some((t) => t.includes('dua') || t.includes('nezaket'));
-  const isMeselOrTabir = lowerTags.some((t) => t.includes('mesel') || t.includes('tabir') || t.includes('kalıp'));
+  const preFetchedBlock =
+    preFetchedPress.length > 0
+      ? `\nCanlı Arap basınından az önce çekilen GERÇEK haber cümleleri:\n${preFetchedPress
+          .map((c, i) => `${i + 1}. [${c.source} | ${c.date}] "${c.sentence}" (URL: ${c.url})`)
+          .join('\n')}\n`
+      : '';
 
   const contextRule = isDua
     ? '5. Bu bir DUA/NEZAKET ifadesidir: KISA (1-2 cümle, max 25 kelime) 2 adet doğal Fusha günlük diyalog örneği yaz (durum + karşı cevapla), source="Fusha Diyalog (YZ)", url="" olsun.'
+    : preFetchedPress.length >= 2
+    ? '5. Yukarıda canlı Arap basınından çekilen GERÇEK haber cümlelerini ve gerçek URL’lerini AYNEN koru; her biri için kısa Türkçe kullanım notu ("note") yaz!'
     : isMeselOrTabir
-    ? '5. Bu bir MESEL/TABİR ifadesidir: Medyada yoksa Arapça edebiyat kitapları, hikâye/hitabet metinleri, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime, uzun paragraf yasak) 2 bağlam ver; source alanında kitap/alan türünü belirt (örn. "Edebiyat Kitabı", "Hikâye / Hitabet", "Fusha Kullanım (YZ)"), note alanında bağlamını açıkla, url="" olsun.'
-    : '5. Önce Google Arama ile güncel Arapça gazete gövdelerinden 2-3 KISA tam cümle bul. Medyada bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime) bağlam ekle; source alanında kitap türünü/eserini belirt, note alanında bağlamını Türkçe açıkla, uydurma URL yazma (url="").';
+    ? '5. Yukarıda gerçek haber cümlesi varsa koru; medyada yeterli örnek yoksa Arapça edebiyat kitapları, hikâye/hitabet metinleri, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime, uzun paragraf yasak) 2 bağlam ver; source alanında kitap/alan türünü belirt (örn. "Edebiyat Kitabı", "Hikâye / Hitabet", "Fusha Kullanım (YZ)"), note alanında bağlamını açıkla, url="" olsun.'
+    : '5. Yukarıda gerçek haber cümlesi varsa AYNEN koru; eksikse önce Google Arama ile güncel Arapça gazete gövdelerinden 2-3 KISA tam cümle bul. Güncel medyada bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime) bağlam ekle; source alanında kitap türünü/eserini belirt, note alanında bağlamını Türkçe açıkla, uydurma URL yazma (url="").';
 
   const prompt = `Sen uzman bir Arapça-Türkçe sözlükbilimci ve güncel Arap basını araştırmacısısın.
 Girdi: "${params.word}"
 ${params.meaning ? `Kullanıcı anlamı: "${params.meaning}"` : ''}
 Tercih edilen gazeteler: ${preferredList || 'aljazeera.net, aawsat.com, bbc.com/arabic, alaraby.co.uk'}
-
+${preFetchedBlock}
 KURALLAR:
 1. Fiil/masdar/muzari/emir ne girilirse girilsin 3. tekil eril harekeli MAZİ halini "canonicalWord" yap (sabit harf-i cerliyse sonuna ekle, örn: أَدْلَى بِـ). İsim/tabir/dua/mesel ise sözlük halini yaz.
 2. "morphology.root" (boşluklu 3/4 harf kök) ve "morphology.forms" (mazi/muzari/emir/masdar) alanlarını çıkar.
 3. "prepositionUsages": Kelime hangi harf-i cerlerle kullanılıyorsa her biri için {"preposition","meaning"} yaz; yoksa [].
-4. "typeTags" (${TYPE_TAGS.join(', ')}) ve "domainTags" (${DOMAIN_TAGS.join(', ')}): Yalnızca KESİN uyanları seç, uymuyorsa [] boş bırak.
+4. "typeTags" (${TYPE_TAGS.join(', ')}): Yalnızca KESİN uyanları seç, uymuyorsa [] boş bırak.
 ${contextRule}
 
 YALNIZCA geçerli JSON döndür:
@@ -459,9 +673,10 @@ YALNIZCA geçerli JSON döndür:
   "prepositionUsages": [],
   "synonyms": [],
   "antonyms": [],
-  "contexts": [{ "sentence": "", "source": "", "category": "Basın", "date": "", "url": "", "note": "" }]
+  "contexts": [{ "sentence": "", "source": "", "category": "", "date": "", "url": "", "note": "" }]
 }`;
 
+  const needSearch = !isDua && !isMesel && preFetchedPress.length < 2;
   const selectedModel = getSavedGeminiModel();
   const modelsToTry = await discoverClientFlashModels(apiKey, selectedModel);
   const providersToTry: Array<'aistudio' | 'vertex'> = apiKey.trim().startsWith('AQ.')
@@ -476,7 +691,7 @@ YALNIZCA geçerli JSON döndür:
     for (const modelId of modelsToTry) {
       const isGemma = modelId.toLowerCase().startsWith('gemma');
       if (provider === 'vertex' && isGemma) continue;
-      const useSearch = !isGemma && !isDua && !isMeselOrTabir;
+      const useSearch = !isGemma && needSearch;
       const mobileGenConfig: Record<string, unknown> = { temperature: 0.15, maxOutputTokens: 2048 };
       if (!isGemma && modelId.startsWith('gemini-2.5')) {
         mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -531,13 +746,21 @@ YALNIZCA geçerli JSON döndür:
   }
 
   if (!resp || !resp.ok) {
-    throw new Error(
+    const errMsg =
       resp?.status === 401
         ? 'API anahtarı geçersiz (401). Ayarlar’daki göz simgesinden anahtarı kontrol edin.'
         : resp?.status === 429
         ? 'Ücretsiz dakikalık/günlük hız sınırı dolu (429). 15–30 sn bekleyip tekrar deneyin.'
-        : `Gemini API hatası (${resp?.status || 'ağ'})`
-    );
+        : `Gemini API hatası (${resp?.status || 'ağ'})`;
+    if (preFetchedPress.length > 0) {
+      return {
+        mode: 'press-live-fallback',
+        quota: quotaBefore,
+        warning: `${errMsg} — Güncel Arap basınından çekilen gerçek haber örnekleri eklendi.`,
+        data: { contexts: preFetchedPress },
+      };
+    }
+    throw new Error(errMsg);
   }
 
   const rawJson = await resp.json();
@@ -552,17 +775,18 @@ YALNIZCA geçerli JSON döndür:
   const canonicalWord = String(parsed.canonicalWord || '').trim() || params.word;
   const formsStr = String((parsed.morphology as any)?.forms || '').trim();
   const wasUngrounded = Boolean((resp as any).__ungrounded);
+  const preFetchedUrls = preFetchedPress.map((c) => c.url).filter(Boolean);
   const groundingUrls: string[] = wasUngrounded
     ? []
     : (candidate?.groundingMetadata?.groundingChunks || [])
         .map((c: any) => c?.web?.uri)
         .filter((u: unknown): u is string => typeof u === 'string' && isRealArticleUrl(u));
-  const verifiedUrlSet = new Set(groundingUrls);
+  const verifiedUrlSet = new Set([...preFetchedUrls, ...groundingUrls]);
 
   const validTypeSet = new Set<string>(TYPE_TAGS);
   const validDomainSet = new Set<string>(DOMAIN_TAGS);
 
-  const contexts: EnrichedPressContext[] = (Array.isArray(parsed.contexts) ? parsed.contexts : [])
+  const aiContexts: EnrichedPressContext[] = (Array.isArray(parsed.contexts) ? parsed.contexts : [])
     .filter((c: any) => {
       if (!c?.sentence || typeof c.sentence !== 'string' || c.sentence.trim().length < 10) return false;
       if (isDua || isMeselOrTabir) return true;
@@ -570,11 +794,10 @@ YALNIZCA geçerli JSON döndür:
     })
     .map((c: any, idx: number) => {
       const candidateUrl = typeof c.url === 'string' ? c.url.trim() : '';
-      // ONLY keep URLs verified by Google Search grounding (never guessed/homepage URLs!)
-      const verifiedUrl =
-        verifiedUrlSet.has(candidateUrl)
-          ? candidateUrl
-          : groundingUrls[idx] || '';
+      // ONLY keep URLs verified by our live RSS fetch or Google Search grounding
+      const verifiedUrl = verifiedUrlSet.has(candidateUrl)
+        ? candidateUrl
+        : groundingUrls[idx] || '';
       let sourceLabel = String(c.source || '').trim();
       const looksLikeBookOrAi = /(YZ|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
         sourceLabel
@@ -591,6 +814,29 @@ YALNIZCA geçerli JSON döndür:
         note: String(c.note || '').trim(),
       };
     });
+
+  // Always prioritize verified real live press contexts FIRST (if Gemini returned them with notes, keep those;
+  // otherwise prepend preFetchedPress so real media ALWAYS appears first!)
+  const realPressFirst: EnrichedPressContext[] = [];
+  const seenKeys = new Set<string>();
+  for (const item of [...aiContexts.filter((c) => Boolean(c.url)), ...preFetchedPress]) {
+    const k = stripHarakat(item.sentence).slice(0, 35);
+    if (!seenKeys.has(k) && realPressFirst.length < 3) {
+      seenKeys.add(k);
+      realPressFirst.push(item);
+    }
+  }
+  // If live media had < 2 contexts, fill up to 2–3 with literary/book/Fusha AI contexts
+  const contexts: EnrichedPressContext[] = [...realPressFirst];
+  if (contexts.length < 2) {
+    for (const item of aiContexts.filter((c) => !c.url)) {
+      const k = stripHarakat(item.sentence).slice(0, 35);
+      if (!seenKeys.has(k) && contexts.length < 3) {
+        seenKeys.add(k);
+        contexts.push(item);
+      }
+    }
+  }
 
   const prepositionUsages: PrepositionUsage[] = (
     Array.isArray(parsed.prepositionUsages) ? parsed.prepositionUsages : []
