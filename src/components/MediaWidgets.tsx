@@ -91,7 +91,15 @@ export const BlobImage = React.memo(function BlobImage({
         URL.revokeObjectURL(objUrl);
       };
     }
-    setUrl(src || null);
+    if (src) {
+      if (src.startsWith('/') && !src.startsWith('//')) {
+        setUrl(`${import.meta.env.BASE_URL}${src.slice(1)}`);
+      } else {
+        setUrl(src);
+      }
+      return undefined;
+    }
+    setUrl(null);
     return undefined;
   }, [blob, src]);
 

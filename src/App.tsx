@@ -174,7 +174,7 @@ export default function App() {
         let all = existing;
         if (!qasidLoaded) {
           try {
-            const resp = await fetch('/data/qasid4.json');
+            const resp = await fetch(`${import.meta.env.BASE_URL}data/qasid4.json`);
             if (resp.ok) {
               const payload = await resp.json();
               const rawList = Array.isArray(payload) ? payload : payload?.entries;

@@ -1,12 +1,12 @@
-const CACHE_NAME = 'kelimat-shell-v3';
+const CACHE_NAME = 'kelimat-shell-v4';
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/icon.svg',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/data/qasid4.json',
+  './',
+  './index.html',
+  './manifest.json',
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './data/qasid4.json',
 ];
 
 self.addEventListener('install', (event) => {
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(request).then((m) => m || caches.match('/index.html')))
+        .catch(() => caches.match(request).then((m) => m || caches.match('./index.html')))
     );
     return;
   }

@@ -304,8 +304,11 @@ function incrementClientDailyQuota(): AIQuotaInfo {
 function resolveApiUrl(pathname: string): string | null {
   const customBase = getApiBaseUrl();
   if (customBase) return `${customBase}${pathname}`;
-  // Inside native Capacitor APK without a custom backend URL, there is no local /api/* proxy
+  // Native Capacitor APK & static hosts (GitHub Pages) have no local /api/* proxy
   if (Capacitor.isNativePlatform()) return null;
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
+    return null;
+  }
   return pathname;
 }
 
