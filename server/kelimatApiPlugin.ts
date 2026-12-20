@@ -1456,18 +1456,45 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
     );
   }
 
-  const contexts: PressResult[] = matchedRawContexts
-    .map((c: any, idx: number) => ({
+  const preFetchedUrls = new Set(
+    preFetchedContexts
+      .map((c) => c.url)
+      .filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+  );
+  const isDeepArticleUrl = (raw: string): boolean => {
+    try {
+      const u = new URL(raw);
+      const clean = u.pathname.replace(/\/+$/, '');
+      return clean.length >= 10;
+    } catch {
+      return false;
+    }
+  };
+  const verifiedGroundingUrls = groundingUrls.filter(isDeepArticleUrl);
+  const verifiedAllUrls = new Set([...preFetchedUrls, ...verifiedGroundingUrls]);
+
+  const contexts: PressResult[] = matchedRawContexts.map((c: any, idx: number) => {
+    const rawUrl = typeof c.url === 'string' ? c.url.trim() : '';
+    const verifiedUrl =
+      rawUrl && verifiedAllUrls.has(rawUrl) && isDeepArticleUrl(rawUrl)
+        ? rawUrl
+        : verifiedGroundingUrls[idx] || '';
+    let src = String(c.source || '').trim();
+    const looksLikeBookOrAi = /(YZ|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
+      src
+    );
+    if (!verifiedUrl && (!src || !looksLikeBookOrAi)) {
+      src = contextStyle === 'dua' ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
+    }
+    return {
       sentence: String(c.sentence).trim(),
-      source: String(c.source || 'Arap Basını').trim(),
+      source: src || 'Fusha Kullanım (YZ)',
       category: DOMAIN_TAGS.includes(c.category) ? c.category : inferDomainFromArabicText(c.sentence),
       date: String(c.date || formatDateTR()).trim(),
-      url:
-        typeof c.url === 'string' && c.url.startsWith('http')
-          ? c.url.trim()
-          : groundingUrls[idx] || '',
+      url: verifiedUrl,
       note: String(c.note || '').trim(),
-    }));
+    };
+  });
 
   const typeTags = Array.isArray(parsed.typeTags)
     ? parsed.typeTags.filter((t: unknown): t is string => typeof t === 'string' && TYPE_TAGS.includes(t))

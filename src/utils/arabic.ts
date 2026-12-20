@@ -153,6 +153,24 @@ function encodeTextFragmentPart(str = ''): string {
   return encodeURIComponent(str.trim()).replace(/-/g, '%2D').replace(/,/g, '%2C');
 }
 
+export function isRealArticleUrl(rawUrl?: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    // Reject bare homepages or top-level section roots like "/", "/arabic", "/news", "/ar"
+    if (!cleanPath || cleanPath.length < 10) return false;
+    const segments = cleanPath.split('/').filter(Boolean);
+    if (segments.length === 1 && segments[0].length < 14 && !/\d/.test(segments[0])) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function buildMarkedSourceUrl(
   url = '',
   sentence = '',

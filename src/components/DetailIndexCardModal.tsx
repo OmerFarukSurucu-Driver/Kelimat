@@ -11,12 +11,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { enrichWordWithAI } from '../services/aiPressService';
+import { enrichWordWithAI, hasArticleReaderBackend } from '../services/aiPressService';
 import type { PressContext, PressSource, WordEntry } from '../types/kelimat';
 import {
   buildMarkedSourceUrl,
   generateId,
   highlightArabicSentence,
+  isRealArticleUrl,
   stripHarakat,
 } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
@@ -663,30 +664,37 @@ export default function DetailIndexCardModal({
                             </span>
                           ) : null}
                           {ctx.date && <span>• {ctx.date}</span>}
-                          {ctx.url && (
+                          {isRealArticleUrl(ctx.url) && (
                             <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setReaderCtx(ctx)}
-                                className="px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
-                                title="Haberi Kelimat içinde hedef kelime işaretli olarak oku"
-                              >
-                                <BookOpen className="w-3 h-3" aria-hidden="true" />
-                                İşaretli Oku
-                              </button>
+                              {hasArticleReaderBackend() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReaderCtx(ctx)}
+                                  className="px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
+                                  title="Haberi Kelimat içinde hedef kelime işaretli olarak oku"
+                                >
+                                  <BookOpen className="w-3 h-3" aria-hidden="true" />
+                                  İşaretli Oku
+                                </button>
+                              )}
                               <a
                                 href={buildMarkedSourceUrl(
-                                  ctx.url,
+                                  ctx.url!,
                                   ctx.sentence,
                                   entry.word,
                                   entry.morphology?.forms || ''
                                 )}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5"
+                                className={
+                                  hasArticleReaderBackend()
+                                    ? 'text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5'
+                                    : 'px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors'
+                                }
                                 title="Gazete sayfasını ilgili cümle işaretli aç"
                               >
-                                Kaynak <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                {hasArticleReaderBackend() ? 'Kaynak' : 'Gazetede İşaretli Aç'}
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
                               </a>
                             </div>
                           )}

@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
-import { getTodayDateKey, highlightArabicSentence } from '../utils/arabic';
+import { getTodayDateKey, highlightArabicSentence, isRealArticleUrl } from '../utils/arabic';
 
 export interface EnrichedPressContext {
   sentence: string;
@@ -359,6 +359,10 @@ function incrementClientDailyQuota(): AIQuotaInfo {
   };
 }
 
+export function hasArticleReaderBackend(): boolean {
+  return resolveApiUrl('/api/article-reader') !== null;
+}
+
 function resolveApiUrl(pathname: string): string | null {
   const customBase = getApiBaseUrl();
   if (customBase) return `${customBase}${pathname}`;
@@ -489,24 +493,33 @@ YALNIZCA geçerli JSON döndür:
       }
 
       const reqInfo = buildDirectGeminiRequest(apiKey, modelId, provider);
+      let usedSearchGrounding = useSearch;
       let attempt = await fetch(reqInfo.url, {
         method: 'POST',
         headers: reqInfo.headers,
         body: JSON.stringify(mobilePayload),
       });
       if (!attempt.ok && useSearch && (attempt.status === 429 || attempt.status === 400 || attempt.status === 403)) {
+        usedSearchGrounding = false;
         const noSearchGenConfig = { ...mobileGenConfig, responseMimeType: 'application/json' };
+        const noSearchPrompt = `${prompt}\n\nÖNEMLİ EK KURAL: Şu an canlı web araması kapalıdır. ASLA uydurma haber linki veya gazete ana sayfası URL'si yazma! Tüm örneklerde "url": "" bırak; edebi/kitap/Fusha örnekler üretip "source" alanına "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı" veya "Fusha Kullanım (YZ)" yaz.`;
         attempt = await fetch(reqInfo.url, {
           method: 'POST',
           headers: reqInfo.headers,
           body: JSON.stringify({
-            contents: mobilePayload.contents,
+            contents: [{ role: 'user', parts: [{ text: noSearchPrompt }] }],
             generationConfig: noSearchGenConfig,
           }),
         });
       }
       resp = attempt;
-      if (attempt.ok) break outerEnrich;
+      if (attempt.ok) {
+        if (!usedSearchGrounding) {
+          // Ensure we never trust ungrounded URLs invented from memory
+          (resp as any).__ungrounded = true;
+        }
+        break outerEnrich;
+      }
       if (attempt.status === 429) {
         sawRateLimit = true;
         continue;
@@ -538,9 +551,13 @@ YALNIZCA geçerli JSON döndür:
 
   const canonicalWord = String(parsed.canonicalWord || '').trim() || params.word;
   const formsStr = String((parsed.morphology as any)?.forms || '').trim();
-  const groundingUrls: string[] = (candidate?.groundingMetadata?.groundingChunks || [])
-    .map((c: any) => c?.web?.uri)
-    .filter((u: unknown): u is string => typeof u === 'string' && u.startsWith('http'));
+  const wasUngrounded = Boolean((resp as any).__ungrounded);
+  const groundingUrls: string[] = wasUngrounded
+    ? []
+    : (candidate?.groundingMetadata?.groundingChunks || [])
+        .map((c: any) => c?.web?.uri)
+        .filter((u: unknown): u is string => typeof u === 'string' && isRealArticleUrl(u));
+  const verifiedUrlSet = new Set(groundingUrls);
 
   const validTypeSet = new Set<string>(TYPE_TAGS);
   const validDomainSet = new Set<string>(DOMAIN_TAGS);
@@ -551,17 +568,29 @@ YALNIZCA geçerli JSON döndür:
       if (isDua || isMeselOrTabir) return true;
       return highlightArabicSentence(c.sentence, canonicalWord, formsStr).some((s) => s.match);
     })
-    .map((c: any, idx: number) => ({
-      sentence: String(c.sentence).trim(),
-      source: String(c.source || 'Arap Basını').trim(),
-      category: validDomainSet.has(c.category) ? c.category : 'Basın',
-      date: String(c.date || '').trim(),
-      url:
-        typeof c.url === 'string' && c.url.startsWith('http')
-          ? c.url.trim()
-          : groundingUrls[idx] || '',
-      note: String(c.note || '').trim(),
-    }));
+    .map((c: any, idx: number) => {
+      const candidateUrl = typeof c.url === 'string' ? c.url.trim() : '';
+      // ONLY keep URLs verified by Google Search grounding (never guessed/homepage URLs!)
+      const verifiedUrl =
+        verifiedUrlSet.has(candidateUrl)
+          ? candidateUrl
+          : groundingUrls[idx] || '';
+      let sourceLabel = String(c.source || '').trim();
+      const looksLikeBookOrAi = /(YZ|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
+        sourceLabel
+      );
+      if (!verifiedUrl && (!sourceLabel || !looksLikeBookOrAi)) {
+        sourceLabel = isDua ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
+      }
+      return {
+        sentence: String(c.sentence).trim(),
+        source: sourceLabel || 'Fusha Kullanım (YZ)',
+        category: validDomainSet.has(c.category) ? c.category : '',
+        date: String(c.date || '').trim(),
+        url: verifiedUrl,
+        note: String(c.note || '').trim(),
+      };
+    });
 
   const prepositionUsages: PrepositionUsage[] = (
     Array.isArray(parsed.prepositionUsages) ? parsed.prepositionUsages : []
