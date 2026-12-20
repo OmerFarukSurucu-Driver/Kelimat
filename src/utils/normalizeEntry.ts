@@ -1,0 +1,258 @@
+import { TYPE_TAGS } from '../constants/kelimat';
+import type { PrepositionUsage, PressContext, WordEntry } from '../types/kelimat';
+import { generateId, getTodayDateKey, stripHarakat } from './arabic';
+import { createInitialSRS } from './srs';
+
+const ALLOWED_TYPE_TAGS = new Set<string>(TYPE_TAGS);
+
+const TYPE_TAG_NORMALIZE_MAP: Record<string, string> = {
+  fiil: 'Fiil',
+  isim: 'İsim',
+  sıfat: 'Sıfat',
+  sifat: 'Sıfat',
+  zarf: 'Zarf',
+  'harf-i cerli fiil': 'Harf-i Cerli Fiil',
+  'harf-i cerli yapı': 'Kalıp',
+  tabir: 'Tabir',
+  tabirler: 'Tabir',
+  kalıp: 'Kalıp',
+  kalip: 'Kalıp',
+  kalıplar: 'Kalıp',
+  mesel: 'Mesel',
+  'kıssa-i mesel': 'Mesel',
+  'kissa-i mesel': 'Mesel',
+  eşdizim: 'Eşdizim',
+  esdizim: 'Eşdizim',
+  terkip: 'Kalıp',
+  'edat/terkip': 'Kalıp',
+  'dua/nezaket': 'Dua / Nezaket',
+  'dua / nezaket': 'Dua / Nezaket',
+};
+
+export function normalizeTypeTags(tags: unknown[]): string[] {
+  return Array.from(
+    new Set(
+      tags
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => {
+          const trimmed = t.trim();
+          return TYPE_TAG_NORMALIZE_MAP[trimmed.toLocaleLowerCase('tr-TR')] || trimmed;
+        })
+        .filter((t) => ALLOWED_TYPE_TAGS.has(t))
+    )
+  );
+}
+
+function formatArabicRoot(root = ''): string {
+  const cleaned = root.trim();
+  if (!cleaned) return '';
+  if (/^[\u0621-\u064A]{3,4}$/.test(cleaned)) {
+    return cleaned.split('').join(' ');
+  }
+  return cleaned;
+}
+
+function normalizeCanonicalVerbWord(
+  rawWord: string,
+  forms: string,
+  preposition: string,
+  typeTags: string[]
+): string {
+  const trimmed = rawWord.trim();
+  const isVerb = typeTags.some((t) => t === 'Fiil' || t === 'Harf-i Cerli Fiil');
+  if (isVerb && trimmed.includes('،') && forms.includes('/')) {
+    const firstPart = trimmed.split('،')[0].replace(/\(.*?\)/g, '').trim();
+    if (firstPart) {
+      const cleanPrep = preposition.replace(/[()]/g, '').trim();
+      if (cleanPrep && !cleanPrep.includes('/') && !cleanPrep.includes('،')) {
+        return `${firstPart} ${cleanPrep}`;
+      }
+      return firstPart;
+    }
+  }
+  return trimmed;
+}
+
+export function isPredominantlyArabic(text = ''): boolean {
+  const arabicCount = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  const latinCount = (text.match(/[A-Za-zÇĞİÖŞÜçğıöşü]/g) || []).length;
+  return arabicCount >= latinCount;
+}
+
+/**
+ * Normalizes any imported or bundled JSON entry into a strictly valid,
+ * Mazi-canonical Kelimat WordEntry with a single clean typeTags layer (domainTags removed).
+ */
+export function normalizeImportedEntry(raw: Record<string, any>, index = 0): WordEntry {
+  const typeTags = Array.isArray(raw.typeTags) ? normalizeTypeTags(raw.typeTags) : [];
+
+  const rawRoot = String(raw.morphology?.root || '').trim();
+  const rawForms = String(raw.morphology?.forms || '').trim();
+  const rawPrep = String(raw.morphology?.preposition || '').trim();
+
+  const canonicalWord = normalizeCanonicalVerbWord(
+    String(raw.word || '').trim(),
+    rawForms,
+    rawPrep,
+    typeTags
+  );
+
+  const meaning = String(raw.meaning || '').trim();
+
+  let prepositionUsages: PrepositionUsage[] = Array.isArray(raw.prepositionUsages)
+    ? raw.prepositionUsages
+        .filter((u: any) => u && typeof u.preposition === 'string' && u.preposition.trim())
+        .map((u: any) => ({
+          preposition: String(u.preposition).trim(),
+          meaning: String(u.meaning || '').trim(),
+        }))
+    : [];
+
+  if (prepositionUsages.length === 0 && rawPrep) {
+    const preps = rawPrep
+      .split(/[/،,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    prepositionUsages = preps.map((p) => ({
+      preposition: p,
+      meaning: meaning || 'Bu harf-i cer ile kullanılır',
+    }));
+  }
+
+  let createdAt: number;
+  if (typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)) {
+    createdAt = raw.createdAt;
+  } else if (typeof raw.createdAt === 'string' && raw.createdAt.trim()) {
+    const parsed = Date.parse(raw.createdAt);
+    createdAt = Number.isFinite(parsed) ? parsed - index * 1000 : Date.now() - index * 1000;
+  } else {
+    createdAt = Date.now() - index * 1000;
+  }
+
+  const entryId = String(raw.id || generateId());
+
+  const contexts: PressContext[] = Array.isArray(raw.contexts)
+    ? raw.contexts
+        .filter((c: any) => c && typeof c.sentence === 'string' && c.sentence.trim())
+        .map((c: any, cIdx: number) => ({
+          id: String(c.id || `${entryId}-ctx-${cIdx}`),
+          sentence: String(c.sentence).trim(),
+          source: String(c.source || 'Kaynak').trim(),
+          category: String(c.category || '').trim(),
+          date: String(c.date || '').trim(),
+          url: typeof c.url === 'string' ? c.url.trim() : '',
+          note: typeof c.note === 'string' ? c.note.trim() : '',
+        }))
+    : [];
+
+  const baseSRS = createInitialSRS();
+  const rawSrs = raw.srs || {};
+  const srs = {
+    status: (rawSrs.status === 'learning' || rawSrs.status === 'review' ? rawSrs.status : 'new') as
+      | 'new'
+      | 'learning'
+      | 'review',
+    nextReview:
+      typeof rawSrs.nextReview === 'number' && Number.isFinite(rawSrs.nextReview)
+        ? rawSrs.nextReview
+        : baseSRS.nextReview,
+    interval: typeof rawSrs.interval === 'number' ? rawSrs.interval : 0,
+    easeFactor: typeof rawSrs.easeFactor === 'number' ? rawSrs.easeFactor : 2.5,
+    reps: typeof rawSrs.reps === 'number' ? rawSrs.reps : 0,
+    lapses: typeof rawSrs.lapses === 'number' ? rawSrs.lapses : 0,
+  };
+
+  return {
+    id: entryId,
+    word: canonicalWord,
+    wordPlain: stripHarakat(canonicalWord),
+    meaning,
+    nuance: typeof raw.nuance === 'string' ? raw.nuance.trim() : '',
+    dateKey:
+      typeof raw.dateKey === 'string' && raw.dateKey.trim()
+        ? raw.dateKey.trim()
+        : getTodayDateKey(),
+    createdAt,
+    typeTags,
+    domainTags: [],
+    morphology: {
+      root: formatArabicRoot(rawRoot),
+      forms: rawForms,
+      preposition: rawPrep,
+    },
+    prepositionUsages,
+    synonyms: Array.isArray(raw.synonyms) ? raw.synonyms.map(String).filter(Boolean) : [],
+    antonyms: Array.isArray(raw.antonyms) ? raw.antonyms.map(String).filter(Boolean) : [],
+    audioBlob: raw.audioBlob instanceof Blob ? raw.audioBlob : undefined,
+    imageBlob: raw.imageBlob instanceof Blob ? raw.imageBlob : undefined,
+    youtubeClips: Array.isArray(raw.youtubeClips) ? raw.youtubeClips : [],
+    contexts,
+    srs,
+  };
+}
+
+function formatLocalDateKey(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Evenly distributes all entries backwards across `totalDays` (default: 35 days = 5 weeks)
+ * ending on `referenceDate` (today), preserving all user edits, contexts, media, tags, and SRS data.
+ * Uses proportional bucketing so every week and every day gets a balanced count (e.g., 9–10/day, 67/week for 335 words).
+ */
+export function distributeEntriesOverPastDays(
+  entries: WordEntry[],
+  totalDays = 35,
+  referenceDate: Date = new Date()
+): WordEntry[] {
+  const total = entries.length;
+  if (total === 0 || totalDays <= 0) return entries;
+
+  // Chronological order: curriculum qasid4-001..N first (oldest -> newest), then custom entries by createdAt
+  const ordered = [...entries].sort((a, b) => {
+    const qa = /^qasid4-(\d+)$/.exec(a.id);
+    const qb = /^qasid4-(\d+)$/.exec(b.id);
+    if (qa && qb) return Number(qa[1]) - Number(qb[1]);
+    if (qa && !qb) return -1;
+    if (!qa && qb) return 1;
+    return a.createdAt - b.createdAt;
+  });
+
+  const anchorNoon = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+    12,
+    0,
+    0,
+    0
+  );
+
+  const result: WordEntry[] = [];
+  for (let dayIdx = 0; dayIdx < totalDays; dayIdx++) {
+    const startIdx = Math.floor((dayIdx * total) / totalDays);
+    const endIdx = Math.floor(((dayIdx + 1) * total) / totalDays);
+    if (startIdx >= endIdx) continue;
+
+    // dayIdx = 0 -> (totalDays - 1) days ago (oldest); dayIdx = totalDays - 1 -> today (0 days ago)
+    const daysAgo = totalDays - 1 - dayIdx;
+    const dayDate = new Date(anchorNoon);
+    dayDate.setDate(anchorNoon.getDate() - daysAgo);
+    const dateKey = formatLocalDateKey(dayDate);
+    const dayBaseMs = dayDate.getTime();
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const slotOffset = i - startIdx;
+      result.push({
+        ...ordered[i],
+        dateKey,
+        createdAt: dayBaseMs + slotOffset * 60_000,
+      });
+    }
+  }
+
+  return result;
+}

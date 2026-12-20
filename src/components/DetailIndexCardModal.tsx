@@ -11,7 +11,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { DOMAIN_TAGS } from '../constants/kelimat';
 import { enrichWordWithAI } from '../services/aiPressService';
 import type { PressContext, PressSource, WordEntry } from '../types/kelimat';
 import {
@@ -20,6 +19,7 @@ import {
   highlightArabicSentence,
   stripHarakat,
 } from '../utils/arabic';
+import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import ArticleReaderModal from './ArticleReaderModal';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
@@ -51,22 +51,24 @@ export default function DetailIndexCardModal({
   const [showAddCtx, setShowAddCtx] = useState(false);
   const [ctxSentence, setCtxSentence] = useState('');
   const [ctxSource, setCtxSource] = useState("Şarku'l-Evsat");
-  const [ctxCategory, setCtxCategory] = useState('Basın');
   const [ctxNote, setCtxNote] = useState('');
   const [ctxUrl, setCtxUrl] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiInfo, setAiInfo] = useState('');
+  const [aiIsWarning, setAiIsWarning] = useState(false);
   const [readerCtx, setReaderCtx] = useState<PressContext | null>(null);
 
   const handleAutoEnrichDetail = async (onlyContexts = false) => {
     if (aiBusy) return;
     setAiBusy(true);
     setAiInfo('');
+    setAiIsWarning(false);
     try {
       const res = await enrichWordWithAI({
         word: entry.word,
         meaning: entry.meaning,
         forms: entry.morphology?.forms || '',
+        typeTags: entry.typeTags || [],
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
       });
@@ -97,12 +99,13 @@ export default function DetailIndexCardModal({
         ...(onlyContexts
           ? {}
           : {
-              typeTags: Array.isArray(res.data.typeTags)
-                ? res.data.typeTags
-                : entry.typeTags || [],
-              domainTags: Array.isArray(res.data.domainTags)
-                ? res.data.domainTags
-                : entry.domainTags || [],
+              typeTags:
+                entry.typeTags && entry.typeTags.length > 0
+                  ? entry.typeTags
+                  : Array.isArray(res.data.typeTags)
+                  ? res.data.typeTags
+                  : [],
+              domainTags: [],
               nuance: entry.nuance || res.data.nuance || '',
               morphology: {
                 root: res.data.morphology?.root || entry.morphology?.root || '',
@@ -126,16 +129,28 @@ export default function DetailIndexCardModal({
       };
 
       await onUpdateEntry(updatedEntry);
-      if (res.warning) setAiInfo(res.warning);
-      showToast(
-        freshContexts.length > 0
-          ? `${freshContexts.length} güncel basın örneği eklendi${!onlyContexts ? ' ve kart güncellendi' : ''}.`
-          : !onlyContexts
-          ? 'Kart analizi güncellendi (yeni benzersiz haber bulunamadı).'
-          : 'Yeni benzersiz basın örneği bulunamadı.'
-      );
+      const fellBackWithoutAI = res.mode !== 'gemini-grounded';
+      if (res.warning) {
+        setAiInfo(res.warning);
+        setAiIsWarning(fellBackWithoutAI || freshContexts.length === 0);
+      }
+
+      if (freshContexts.length > 0) {
+        showToast(
+          `${freshContexts.length} yeni bağlam örneği eklendi${!onlyContexts ? ' ve kart güncellendi' : ''}.`
+        );
+      } else if (fellBackWithoutAI) {
+        showToast(res.warning || 'Gemini API aktif değil — Ayarlar’dan API anahtarı ekleyin.');
+      } else {
+        showToast(
+          !onlyContexts
+            ? 'Kart analizi güncellendi (yeni benzersiz bağlam bulunamadı).'
+            : 'Yeni benzersiz bağlam bulunamadı.'
+        );
+      }
     } catch (err: unknown) {
       setAiInfo(err instanceof Error ? err.message : 'YZ / Basın taraması başarısız oldu.');
+      setAiIsWarning(true);
       showToast('Basın/YZ taraması başarısız oldu.');
     } finally {
       setAiBusy(false);
@@ -154,7 +169,7 @@ export default function DetailIndexCardModal({
       id: generateId(),
       sentence: ctxSentence.trim(),
       source: ctxSource.trim() || 'Basın',
-      category: ctxCategory.trim(),
+      category: '',
       date: dateStr,
       url: ctxUrl.trim(),
       note: ctxNote.trim(),
@@ -196,7 +211,7 @@ export default function DetailIndexCardModal({
     return `https://www.google.com/search?q=site:${source.domain}+%22${encoded}%22`;
   };
 
-  const allTags = [...(entry.typeTags || []), ...(entry.domainTags || [])];
+  const allTags = entry.typeTags || [];
 
   return (
     <div
@@ -234,11 +249,12 @@ export default function DetailIndexCardModal({
               <button
                 type="button"
                 onClick={onEdit}
-                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)]"
-                title="Düzenle"
+                className="px-2.5 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] text-[var(--text-primary)] text-[11px] font-mono-swiss uppercase tracking-wider transition-colors"
+                title="Kaydı düzenle"
                 aria-label="Kaydı düzenle"
               >
-                <Edit3 className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Düzenle</span>
               </button>
               <button
                 type="button"
@@ -277,6 +293,18 @@ export default function DetailIndexCardModal({
               {entry.word}
             </h2>
           </div>
+
+          {aiInfo && (
+            <div
+              className={`p-2.5 border-l-[3px] text-xs text-[var(--text-primary)] ${
+                aiIsWarning
+                  ? 'border-[var(--signal-red)] bg-[var(--signal-red-soft)]'
+                  : 'border-[var(--accent)] bg-[var(--bg-surface)]'
+              }`}
+            >
+              {aiInfo}
+            </div>
+          )}
         </div>
 
         {/* SCROLLABLE BODY */}
@@ -482,12 +510,6 @@ export default function DetailIndexCardModal({
               </div>
             </div>
 
-            {aiInfo && (
-              <div className="mb-4 p-2.5 border-l-[3px] border-[var(--accent)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]">
-                {aiInfo}
-              </div>
-            )}
-
             <div className="mb-5 p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
               <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
                 GÜNCEL BASINDA TEK TIKLA ARA
@@ -527,7 +549,7 @@ export default function DetailIndexCardModal({
                     className="w-full p-2.5 font-arabic text-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
                   />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
                       KAYNAK
@@ -544,22 +566,6 @@ export default function DetailIndexCardModal({
                         <option key={s.id} value={s.name} />
                       ))}
                     </datalist>
-                  </div>
-                  <div>
-                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                      KATEGORİ
-                    </label>
-                    <select
-                      value={ctxCategory}
-                      onChange={(e) => setCtxCategory(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
-                    >
-                      {DOMAIN_TAGS.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
                   </div>
                   <div>
                     <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
@@ -621,6 +627,18 @@ export default function DetailIndexCardModal({
                           <span className="font-semibold text-[var(--text-primary)]">
                             {ctx.source}
                           </span>
+                          {ctx.source.includes('(YZ)') ? (
+                            <span className="px-1.5 py-0.5 border border-[var(--accent)] text-[var(--accent-text)] uppercase text-[10px] font-semibold">
+                              FUSHA YZ
+                            </span>
+                          ) : !ctx.url &&
+                            /(Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser)/i.test(
+                              ctx.source
+                            ) ? (
+                            <span className="px-1.5 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] uppercase text-[10px] font-semibold">
+                              KİTAP / ESER
+                            </span>
+                          ) : null}
                           {ctx.date && <span>• {ctx.date}</span>}
                           {ctx.url && (
                             <div className="inline-flex items-center gap-1.5">
@@ -661,20 +679,26 @@ export default function DetailIndexCardModal({
                         </button>
                       </div>
 
-                      <p className="font-arabic text-xl text-[var(--text-primary)] leading-loose">
-                        {segments.map((seg, i) =>
-                          seg.match ? (
-                            <mark
-                              key={i}
-                              className="bg-[var(--accent)]/15 text-[var(--text-primary)] border-b-2 border-[var(--accent)] px-1"
-                            >
-                              {seg.text}
-                            </mark>
-                          ) : (
-                            <span key={i}>{seg.text}</span>
-                          )
-                        )}
-                      </p>
+                      {isPredominantlyArabic(ctx.sentence) ? (
+                        <p className="font-arabic text-xl text-[var(--text-primary)] leading-loose">
+                          {segments.map((seg, i) =>
+                            seg.match ? (
+                              <mark
+                                key={i}
+                                className="bg-[var(--accent)]/15 text-[var(--text-primary)] border-b-2 border-[var(--accent)] px-1"
+                              >
+                                {seg.text}
+                              </mark>
+                            ) : (
+                              <span key={i}>{seg.text}</span>
+                            )
+                          )}
+                        </p>
+                      ) : (
+                        <p className="text-sm text-[var(--text-primary)] leading-relaxed bg-[var(--bg-surface)] p-3 border-l-2 border-[var(--accent)]">
+                          {ctx.sentence}
+                        </p>
+                      )}
 
                       {ctx.note && (
                         <p className="mt-2 text-xs text-[var(--text-secondary)] border-l-2 border-[var(--border-subtle)] pl-3">

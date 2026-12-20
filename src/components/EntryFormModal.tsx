@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { DEFAULT_PRESS_SOURCES, DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
+import { DEFAULT_PRESS_SOURCES, TYPE_TAGS } from '../constants/kelimat';
 import {
   enrichWordWithAI,
   fetchAIQuota,
@@ -44,7 +44,6 @@ export default function EntryFormModal({
   const [nuance, setNuance] = useState(initialEntry?.nuance || '');
   const [dateKey, setDateKey] = useState(initialEntry?.dateKey || getTodayDateKey());
   const [typeTags, setTypeTags] = useState<string[]>(initialEntry?.typeTags || []);
-  const [domainTags, setDomainTags] = useState<string[]>(initialEntry?.domainTags || []);
   const [root, setRoot] = useState(initialEntry?.morphology?.root || '');
   const [forms, setForms] = useState(initialEntry?.morphology?.forms || '');
   const [preposition, setPreposition] = useState(initialEntry?.morphology?.preposition || '');
@@ -179,6 +178,7 @@ export default function EntryFormModal({
         word: typedWord,
         meaning: meaning.trim(),
         forms: forms.trim(),
+        typeTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts: false,
       });
@@ -197,9 +197,10 @@ export default function EntryFormModal({
       if (!meaning.trim() && d.meaning) setMeaning(d.meaning);
       if (!nuance.trim() && d.nuance) setNuance(d.nuance);
 
-      // Strict zero-guess tagging: accept exact tags (or empty [] if none match)
-      if (Array.isArray(d.typeTags)) setTypeTags(d.typeTags);
-      if (Array.isArray(d.domainTags)) setDomainTags(d.domainTags);
+      // Strict zero-guess tagging: only update typeTags if user hasn't picked any or AI found confident ones
+      if (Array.isArray(d.typeTags) && d.typeTags.length > 0) {
+        setTypeTags(d.typeTags);
+      }
 
       if (d.morphology?.root) setRoot(d.morphology.root);
       if (d.morphology?.forms) setForms(d.morphology.forms);
@@ -248,7 +249,6 @@ export default function EntryFormModal({
     let finalMeaning = meaning.trim();
     let finalNuance = nuance.trim();
     let finalTypeTags = typeTags;
-    let finalDomainTags = domainTags;
     let finalRoot = root.trim();
     let finalForms = forms.trim();
     let finalPrep = preposition.trim();
@@ -270,6 +270,7 @@ export default function EntryFormModal({
           word: finalWord,
           meaning: finalMeaning,
           forms: finalForms,
+          typeTags: finalTypeTags,
           domains: pressSources.map((s) => s.domain),
           onlyContexts: false,
         });
@@ -279,7 +280,6 @@ export default function EntryFormModal({
         if (!finalMeaning && d.meaning) finalMeaning = d.meaning;
         if (!finalNuance && d.nuance) finalNuance = d.nuance;
         if (finalTypeTags.length === 0 && Array.isArray(d.typeTags)) finalTypeTags = d.typeTags;
-        if (finalDomainTags.length === 0 && Array.isArray(d.domainTags)) finalDomainTags = d.domainTags;
         if (!finalRoot && d.morphology?.root) finalRoot = d.morphology.root;
         if (!finalForms && d.morphology?.forms) finalForms = d.morphology.forms;
         if (!finalPrep && d.morphology?.preposition) finalPrep = d.morphology.preposition;
@@ -310,7 +310,7 @@ export default function EntryFormModal({
       dateKey,
       createdAt: initialEntry?.createdAt || Date.now(),
       typeTags: finalTypeTags,
-      domainTags: finalDomainTags,
+      domainTags: [],
       morphology: {
         root: finalRoot,
         forms: finalForms,
@@ -464,55 +464,28 @@ export default function EntryFormModal({
             </div>
           </div>
 
-          <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
-            <div>
-              <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1.5">
-                YAPI / TÜR ETİKETLERİ (OPSİYONEL)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {TYPE_TAGS.map((tag) => {
-                  const active = typeTags.includes(tag);
-                  return (
-                    <button
-                      type="button"
-                      key={tag}
-                      onClick={() => toggleItem(typeTags, setTypeTags, tag)}
-                      className={`px-2 py-1 text-xs border transition-colors ${
-                        active
-                          ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
-                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
+              ETİKETLER (OPSİYONEL)
             </div>
-
-            <div>
-              <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1.5">
-                ALAN ETİKETLERİ (OPSİYONEL)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {DOMAIN_TAGS.map((tag) => {
-                  const active = domainTags.includes(tag);
-                  return (
-                    <button
-                      type="button"
-                      key={tag}
-                      onClick={() => toggleItem(domainTags, setDomainTags, tag)}
-                      className={`px-2 py-1 text-xs border transition-colors ${
-                        active
-                          ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
-                          : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TYPE_TAGS.map((tag) => {
+                const active = typeTags.includes(tag);
+                return (
+                  <button
+                    type="button"
+                    key={tag}
+                    onClick={() => toggleItem(typeTags, setTypeTags, tag)}
+                    className={`px-2 py-1 text-xs border transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

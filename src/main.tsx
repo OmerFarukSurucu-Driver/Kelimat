@@ -4,13 +4,25 @@ import { Capacitor } from '@capacitor/core';
 import App from './App';
 import './index.css';
 
-// Register PWA Service Worker on web (skipped inside Capacitor native WebView)
-if ('serviceWorker' in navigator && !Capacitor.isNativePlatform()) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Ignore registration failure on unsupported/dev origins
+// In dev mode (or localhost), actively clear any previously registered Service Worker & caches
+// so code/data updates ALWAYS appear immediately without stale SW cache!
+if ('serviceWorker' in navigator) {
+  if (import.meta.env.DEV || Capacitor.isNativePlatform()) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
+  } else {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
     });
-  });
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

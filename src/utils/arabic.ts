@@ -1,6 +1,6 @@
 import type { HighlightSegment } from '../types/kelimat';
 
-const TURKISH_MONTHS = [
+export const TURKISH_MONTHS = [
   'OCAK', 'ŞUBAT', 'MART', 'NİSAN', 'MAYIS', 'HAZİRAN',
   'TEMMUZ', 'AĞUSTOS', 'EYLÜL', 'EKİM', 'KASIM', 'ARALIK',
 ] as const;

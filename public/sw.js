@@ -1,5 +1,13 @@
-const CACHE_NAME = 'kelimat-shell-v1';
-const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE_NAME = 'kelimat-shell-v3';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/data/qasid4.json',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -26,26 +34,34 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never cache local API calls or external AI endpoints
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('googleapis.com')) {
+  // Never intercept API calls, Vite dev modules, or external Google APIs
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.hostname.includes('googleapis.com')
+  ) {
     return;
   }
 
-  // Network-first for HTML navigation so updates arrive cleanly
-  if (request.mode === 'navigate') {
+  // Network-first for HTML & JSON data so updates always arrive immediately
+  if (request.mode === 'navigate' || url.pathname.endsWith('.json')) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(request).then((m) => m || caches.match('/index.html')))
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets & fonts
+  // Stale-while-revalidate for hashed production static assets & fonts
   if (url.origin === self.location.origin || url.hostname.includes('fonts.gstatic.com')) {
     event.respondWith(
       caches.match(request).then((cached) => {

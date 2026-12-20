@@ -30,6 +30,11 @@ import { DEFAULT_PRESS_SOURCES, SEED_ENTRIES } from './constants/kelimat';
 import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
 import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
 import { db } from './utils/db';
+import {
+  distributeEntriesOverPastDays,
+  normalizeImportedEntry,
+  normalizeTypeTags,
+} from './utils/normalizeEntry';
 import { createInitialSRS } from './utils/srs';
 
 // Code-split heavy views and modals for faster initial load
@@ -150,25 +155,87 @@ export default function App() {
     };
   }, []);
 
-  // Load initial data from cached IndexedDB connection
+  // Load initial data from cached IndexedDB connection + auto-load Qasid 4 curriculum pack
   useEffect(() => {
     let mounted = true;
     async function init() {
       try {
-        const [seeded, existing, savedDomains] = await Promise.all([
-          db.getMeta<boolean>('seeded_v1'),
+        const [qasidLoaded, existing, savedDomains] = await Promise.all([
+          db.getMeta<boolean>('seeded_qasid4_v1'),
           db.getAllEntries(),
           db.getMeta<PressSource[]>('custom_press_sources'),
         ]);
 
         let all = existing;
-        if (!seeded && all.length === 0) {
-          await db.putEntriesBatch(SEED_ENTRIES);
-          await db.setMeta('seeded_v1', true);
-          all = SEED_ENTRIES;
+        if (!qasidLoaded) {
+          try {
+            const resp = await fetch('/data/qasid4.json');
+            if (resp.ok) {
+              const payload = await resp.json();
+              const rawList = Array.isArray(payload) ? payload : payload?.entries;
+              if (Array.isArray(rawList) && rawList.length > 0) {
+                const normalizedPack = rawList.map((item: Record<string, unknown>, idx: number) =>
+                  normalizeImportedEntry(item, idx)
+                );
+
+                // Keep user's custom entries (anything not a starter demo seed-*) & merge cleanly
+                const userCustomEntries = all.filter((e) => !e.id.startsWith('seed-'));
+                const existingIds = new Set(userCustomEntries.map((e) => e.id));
+                const toInsert = normalizedPack.filter((e) => !existingIds.has(e.id));
+                const merged = [...userCustomEntries, ...toInsert];
+
+                await db.replaceAllEntries(merged);
+                await db.setMeta('seeded_qasid4_v1', true);
+                await db.setMeta('seeded_v1', true);
+                all = merged;
+                if (mounted) {
+                  showToast(`Qasıd 4. Derece (${toInsert.length} kayıt) yüklendi.`);
+                }
+              }
+            }
+          } catch (packErr) {
+            console.error('Qasid 4 pack load error:', packErr);
+            if (all.length === 0) {
+              await db.putEntriesBatch(SEED_ENTRIES);
+              await db.setMeta('seeded_v1', true);
+              all = SEED_ENTRIES;
+            }
+          }
         }
 
         if (mounted) {
+          // Enforce strict UI-only tags & strip ALL unit/section/domain tags from stored IndexedDB entries
+          const cleanedV4 = await db.getMeta<boolean>('reset_tags_strict_v4');
+          if (!cleanedV4 && all.length > 0) {
+            const cleanedAll = all.map((entry) => {
+              // Rescue any Kıssa-i Mesel / Tabirler / Kalıplar that may have lived only in domainTags before
+              const combinedSource = [
+                ...(entry.typeTags || []),
+                ...(entry.domainTags || []).filter((d) =>
+                  ['kıssa-i mesel', 'tabirler', 'kalıplar'].includes(d.trim().toLocaleLowerCase('tr-TR'))
+                ),
+              ];
+              return {
+                ...entry,
+                typeTags: normalizeTypeTags(combinedSource),
+                domainTags: [],
+              };
+            });
+            await db.putEntriesBatch(cleanedAll);
+            all = cleanedAll;
+            await db.setMeta('reset_tags_strict_v4', true);
+          }
+
+          // One-time 5-week (35-day) backward daily schedule distribution across all entries
+          const scheduled5w = await db.getMeta<boolean>('schedule_5weeks_v1');
+          if (!scheduled5w && all.length > 0) {
+            const distributed = distributeEntriesOverPastDays(all, 35, new Date());
+            await db.putEntriesBatch(distributed);
+            all = distributed;
+            await db.setMeta('schedule_5weeks_v1', true);
+            showToast(`${distributed.length} kayıt 5 haftalık (35 gün) günlük akışa dağıtıldı.`);
+          }
+
           setEntries([...all].sort((a, b) => b.createdAt - a.createdAt));
           if (Array.isArray(savedDomains) && savedDomains.length > 0) {
             setPressSources([...DEFAULT_PRESS_SOURCES, ...savedDomains]);
@@ -187,7 +254,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [showToast]);
 
   // Global ESC key to close top-most modal cleanly
   useEffect(() => {
@@ -269,8 +336,11 @@ export default function App() {
       }
 
       if (activeTab === 'tags' && selectedTags.length > 0) {
-        const entryTags = [...(entry.typeTags || []), ...(entry.domainTags || [])];
-        if (!selectedTags.every((t) => entryTags.includes(t))) return false;
+        const entryTags = entry.typeTags || [];
+        const matchesAnyTag = selectedTags.some((t) =>
+          t === '__untagged__' ? entryTags.length === 0 : entryTags.includes(t)
+        );
+        if (!matchesAnyTag) return false;
       }
 
       return true;
@@ -525,15 +595,19 @@ export default function App() {
           <DailyFlowView
             groupedByDate={groupedByDate}
             totalCount={entries.length}
+            hasActiveSearch={Boolean(deferredSearch.trim())}
             onSelectEntry={setDetailEntryId}
+            onEditEntry={setEditingEntry}
           />
         ) : activeTab === 'tags' ? (
           <TagsView
+            allEntries={entries}
             entries={filteredEntries}
             selectedTags={selectedTags}
             onToggleTag={toggleTag}
             onClearTags={clearTags}
             onSelectEntry={setDetailEntryId}
+            onEditEntry={setEditingEntry}
           />
         ) : (
           <Suspense
@@ -637,6 +711,7 @@ export default function App() {
           <SettingsModal
             entries={entries}
             pressSources={pressSources}
+            onUpdateEntry={handleUpdateEntrySilent}
             onUpdateCustomSources={handleUpdateCustomSources}
             onImportEntries={handleImportEntries}
             onClose={() => setShowSettings(false)}

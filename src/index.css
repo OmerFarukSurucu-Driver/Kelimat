@@ -25,6 +25,7 @@
 
   /* Swiss Electric Blue — Primary action, active state, AI & press intelligence */
   --accent: #0033ff;
+  --accent-rgb: 0, 51, 255;
   --accent-hover: #0026cc;
   --accent-soft: #e8eeff;
   --accent-text: #0033ff;
@@ -58,6 +59,7 @@
 
   /* Luminous Electric Blue for dark ground (>= 4.5:1) */
   --accent: #3b6bff;
+  --accent-rgb: 59, 107, 255;
   --accent-hover: #5c85ff;
   --accent-soft: rgba(59, 107, 255, 0.16);
   --accent-text: #6b91ff;

@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRightLeft, Eye } from 'lucide-react';
-import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
+import { TYPE_TAGS } from '../constants/kelimat';
 import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
 import { highlightArabicSentence, maskArabicSentence } from '../utils/arabic';
+import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import { calculateNextSRS, createInitialSRS, getPreviewIntervals } from '../utils/srs';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
@@ -20,8 +21,27 @@ export default function AnkiReviewView({
   onOpenLightbox,
 }: AnkiReviewViewProps) {
   const [scope, setScope] = useState<'due' | 'tag' | 'last7'>('due');
-  const [scopeTag, setScopeTag] = useState('Tabir');
+  const [scopeTag, setScopeTag] = useState('Fiil');
   const [direction, setDirection] = useState<'ar-tr' | 'tr-ar'>('ar-tr');
+
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of entries) {
+      for (const t of e.typeTags || []) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    const ordered = new Set<string>([...TYPE_TAGS, ...Array.from(counts.keys())]);
+    return Array.from(ordered)
+      .filter((t) => (counts.get(t) || 0) > 0)
+      .map((tag) => ({ tag, count: counts.get(tag) || 0 }));
+  }, [entries]);
+
+  useEffect(() => {
+    if (availableTags.length > 0 && !availableTags.some((t) => t.tag === scopeTag)) {
+      setScopeTag(availableTags[0].tag);
+    }
+  }, [availableTags, scopeTag]);
 
   const [sessionQueue, setSessionQueue] = useState<WordEntry[] | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -40,9 +60,7 @@ export default function AnkiReviewView({
         return srs.status === 'new' || srs.nextReview <= now;
       });
     } else if (scope === 'tag') {
-      pool = entries.filter((e) =>
-        [...(e.typeTags || []), ...(e.domainTags || [])].includes(scopeTag)
-      );
+      pool = entries.filter((e) => (e.typeTags || []).includes(scopeTag));
     } else if (scope === 'last7') {
       pool = entries.filter((e) => e.createdAt >= sevenDaysAgo);
     }
@@ -166,9 +184,9 @@ export default function AnkiReviewView({
                     onChange={(e) => setScopeTag(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-[var(--border-strong)] bg-[var(--bg-elevated)] focus:outline-none"
                   >
-                    {[...TYPE_TAGS, ...DOMAIN_TAGS].map((t) => (
-                      <option key={t} value={t}>
-                        {t}
+                    {availableTags.map(({ tag, count }) => (
+                      <option key={tag} value={tag}>
+                        {tag} ({count} kart)
                       </option>
                     ))}
                   </select>
@@ -436,20 +454,26 @@ export default function AnkiReviewView({
                         <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1">
                           {ctx.source} {ctx.category ? `• ${ctx.category}` : ''}
                         </div>
-                        <p className="font-arabic text-lg text-[var(--text-primary)]">
-                          {segs.map((s, i) =>
-                            s.match ? (
-                              <mark
-                                key={i}
-                                className="bg-[var(--accent)]/15 border-b border-[var(--accent)] px-0.5"
-                              >
-                                {s.text}
-                              </mark>
-                            ) : (
-                              <span key={i}>{s.text}</span>
-                            )
-                          )}
-                        </p>
+                        {isPredominantlyArabic(ctx.sentence) ? (
+                          <p className="font-arabic text-lg text-[var(--text-primary)]">
+                            {segs.map((s, i) =>
+                              s.match ? (
+                                <mark
+                                  key={i}
+                                  className="bg-[var(--accent)]/15 border-b border-[var(--accent)] px-0.5"
+                                >
+                                  {s.text}
+                                </mark>
+                              ) : (
+                                <span key={i}>{s.text}</span>
+                              )
+                            )}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-[var(--text-primary)] leading-relaxed">
+                            {ctx.sentence}
+                          </p>
+                        )}
                       </div>
                     );
                   })}

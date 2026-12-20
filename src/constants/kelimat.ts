@@ -3,26 +3,19 @@ import { stripHarakat } from '../utils/arabic';
 import { createInitialSRS } from '../utils/srs';
 
 export const TYPE_TAGS = [
-  'İsim',
   'Fiil',
+  'Harf-i Cerli Fiil',
+  'İsim',
   'Sıfat',
   'Zarf',
-  'Harf-i Cerli Fiil',
   'Tabir',
   'Kalıp',
   'Mesel',
+  'Dua / Nezaket',
   'Eşdizim',
 ] as const;
 
-export const DOMAIN_TAGS = [
-  'Basın',
-  'Siyaset',
-  'Hukuk',
-  'Ekonomi',
-  'Günlük Fusha',
-  'Edebiyat',
-  'Akademik',
-] as const;
+export const DOMAIN_TAGS: readonly string[] = [] as const;
 
 export const DEFAULT_PRESS_SOURCES: PressSource[] = [
   { id: 'aawsat', name: "Şarku'l-Evsat", domain: 'aawsat.com', type: 'google' },

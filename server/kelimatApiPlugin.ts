@@ -64,14 +64,15 @@ function incrementDailyQuota(): { date: string; used: number; dailyLimit: number
 }
 
 const TYPE_TAGS = [
-  'İsim',
   'Fiil',
+  'Harf-i Cerli Fiil',
+  'İsim',
   'Sıfat',
   'Zarf',
-  'Harf-i Cerli Fiil',
   'Tabir',
   'Kalıp',
   'Mesel',
+  'Dua / Nezaket',
   'Eşdizim',
 ];
 
@@ -289,6 +290,8 @@ function stripHarakat(text = ''): string {
     .replace(/[أإآ]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
+    .replace(/[؟?!.,،؛:"'«»()\-—…]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -654,9 +657,26 @@ function buildArabicMatchVariants(word = '', forms = ''): {
   };
 }
 
-function sentenceContainsTargetWord(sentence = '', word = '', forms = ''): boolean {
+function stripArabicPronounSuffix(token: string): string {
+  // Strip common attached possessive/object pronouns on tokens >= 4 chars
+  // so جهودك matches جهودكم / جهوده, رأسه matches رأسك, خطاك matches خطاكم
+  if (token.length >= 5) {
+    return token.replace(/(كما|كم|كن|هم|هن|ها|نا)$/, '').replace(/(ك|ه|ي)$/, '');
+  }
+  if (token.length === 4) {
+    return token.replace(/(ك|ه|ي)$/, '');
+  }
+  return token;
+}
+
+function sentenceContainsTargetWord(
+  sentence = '',
+  word = '',
+  forms = '',
+  relaxedMultiWord = false
+): boolean {
   const normSentence = stripHarakat(sentence);
-  if (!normSentence || normSentence.length < 18) return false;
+  if (!normSentence || normSentence.length < 12) return false;
 
   const { exactNormalized, multiWordTokens } = buildArabicMatchVariants(word, forms);
 
@@ -674,10 +694,14 @@ function sentenceContainsTargetWord(sentence = '', word = '', forms = ''): boole
 
   if (multiWordTokens.length >= 2) {
     const matchedCount = multiWordTokens.filter((tok) => {
-      const cleanTok = tok.startsWith('ال') && tok.length >= 5 ? tok.slice(2) : tok;
-      return normSentence.includes(cleanTok);
+      let cleanTok = tok.startsWith('ال') && tok.length >= 5 ? tok.slice(2) : tok;
+      cleanTok = stripArabicPronounSuffix(cleanTok);
+      return cleanTok.length >= 2 && normSentence.includes(cleanTok);
     }).length;
-    if (matchedCount === multiWordTokens.length) {
+    const threshold = relaxedMultiWord
+      ? Math.max(2, Math.ceil(multiWordTokens.length * 0.6))
+      : multiWordTokens.length;
+    if (matchedCount >= threshold) {
       return true;
     }
   }
@@ -1009,17 +1033,138 @@ function extractJsonBlock(text: string): Record<string, unknown> | null {
   }
 }
 
+const ALLOWED_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+] as const;
+
+const discoveredModelsCache = new Map<string, { models: string[]; expiresAt: number }>();
+const keyProviderCache = new Map<string, 'aistudio' | 'vertex'>();
+const keyWorkingModelCache = new Map<string, string>();
+
+function getProviderOrderForKey(apiKey: string): Array<'aistudio' | 'vertex'> {
+  const cleanKey = apiKey.trim();
+  const cached = keyProviderCache.get(cleanKey.slice(-12));
+  if (cached) {
+    return cached === 'aistudio' ? ['aistudio', 'vertex'] : ['vertex', 'aistudio'];
+  }
+  // Always try Google AI Studio (generativelanguage.googleapis.com) first —
+  // Google AI Studio now issues both AIza... and AQ.... keys!
+  // If an AQ. key belongs to Vertex AI Express, automatically try aiplatform.googleapis.com next.
+  return cleanKey.startsWith('AQ.') ? ['aistudio', 'vertex'] : ['aistudio'];
+}
+
+function buildGeminiRequestForProvider(
+  apiKey: string,
+  modelId: string,
+  provider: 'aistudio' | 'vertex'
+): { url: string; headers: Record<string, string> } {
+  const cleanKey = apiKey.trim();
+  if (provider === 'vertex') {
+    return {
+      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelId}:generateContent`,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': cleanKey,
+      },
+    };
+  }
+  return {
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent`,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': cleanKey,
+    },
+  };
+}
+
+async function discoverLiveFlashModels(apiKey: string, preferred?: string): Promise<string[]> {
+  const keyHash = apiKey.trim().slice(-12);
+  const baseChain: string[] = [];
+  const lastWorking = keyWorkingModelCache.get(keyHash);
+  if (lastWorking) baseChain.push(lastWorking);
+  if (preferred && preferred.trim() && !baseChain.includes(preferred.trim())) {
+    baseChain.push(preferred.trim());
+  }
+  for (const m of ALLOWED_GEMINI_MODELS) {
+    if (!baseChain.includes(m)) baseChain.push(m);
+  }
+
+  const cached = discoveredModelsCache.get(keyHash);
+  if (cached && Date.now() < cached.expiresAt) {
+    return Array.from(new Set([...baseChain, ...cached.models]));
+  }
+
+  try {
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey.trim() },
+    });
+    if (!resp.ok) return baseChain;
+    const json = await resp.json();
+    const allGenerateModels: string[] = (Array.isArray(json?.models) ? json.models : [])
+      .filter(
+        (m: any) =>
+          typeof m?.name === 'string' &&
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          !/audio|tts|image|vision|live|embedding|thinking-exp|computer-use|robotics/i.test(m.name)
+      )
+      .map((m: any) => String(m.name).replace(/^models\//, ''));
+
+    const flashModels = allGenerateModels
+      .filter((name) => /flash/i.test(name))
+      .sort((a, b) => b.localeCompare(a));
+
+    const gemmaModels = allGenerateModels
+      .filter((name) => /^gemma-(?:[3-9])/i.test(name) && !/(?:^|-)(?:1b|2b|4b|e2b|e4b)(?:-|$)/i.test(name))
+      .sort((a, b) => {
+        const sizeA = Number(a.match(/(\d+)b/i)?.[1] || 0);
+        const sizeB = Number(b.match(/(\d+)b/i)?.[1] || 0);
+        if (sizeB !== sizeA) return sizeB - sizeA;
+        return b.localeCompare(a);
+      });
+
+    const discovered = Array.from(new Set([...flashModels, ...gemmaModels]));
+    if (discovered.length > 0) {
+      discoveredModelsCache.set(keyHash, {
+        models: discovered,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      });
+      return Array.from(new Set([...baseChain, ...discovered]));
+    }
+  } catch {
+    // ignore discovery network failure
+  }
+  return baseChain;
+}
+
+function detectContextStyle(word: string, typeTags: string[] = []): 'dua' | 'mesel' | 'tabir' | 'press' {
+  const lowerTags = typeTags.map((t) => t.toLocaleLowerCase('tr-TR'));
+  if (lowerTags.some((t) => t.includes('dua') || t.includes('nezaket'))) return 'dua';
+  const norm = stripHarakat(word);
+  if (/(بارك الله|جزاك الله|عافاك|رحم الله|احسن الله|عظم الله|تقبل الله|شفاك|شفاه|سلمت يداك|يعطيك العافيه|يسلمو)/.test(norm)) {
+    return 'dua';
+  }
+  if (lowerTags.includes('mesel')) return 'mesel';
+  if (lowerTags.includes('tabir') || lowerTags.includes('kalıp')) return 'tabir';
+  return 'press';
+}
+
 async function callGeminiEnrich(params: {
   apiKey: string;
+  model?: string;
   word: string;
   meaning?: string;
   forms?: string;
+  typeTags?: string[];
   domains: string[];
   onlyContexts?: boolean;
   preFetchedContexts: PressResult[];
 }) {
-  const { apiKey, word, meaning, forms, domains, onlyContexts, preFetchedContexts } = params;
-  const needSearchGrounding = preFetchedContexts.length < 2;
+  const { apiKey, model, word, meaning, forms, typeTags: inputTypeTags = [], domains, onlyContexts, preFetchedContexts } = params;
+  const contextStyle = detectContextStyle(word, inputTypeTags);
+  const needSearchGrounding = contextStyle === 'press' && preFetchedContexts.length < 2;
   const preferredList = domains
     .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
     .slice(0, 8)
@@ -1034,6 +1179,25 @@ async function callGeminiEnrich(params: {
           )
           .join('\n')}\n`
       : '';
+
+  let contextInstruction = '';
+  if (contextStyle === 'dua') {
+    contextInstruction = `Bu bir DUA / NEZAKET ifadesidir; haber/gazete metni ARAMA. Bunun yerine günlük Fusha konuşmada veya hikâye/hitabet metinlerinde bu ifadenin hangi durumda kullanıldığını ve karşı tarafın verdiği doğal Arapça cevabı da içeren 2 adet KISA (en fazla 1-2 kısa cümle, max ~25 kelime), harekeli Fusha DİYALOG örneği yaz! "source" alanına "Fusha Diyalog (YZ)" (veya bilinen bir hitabet/edebiyat eseri ise kitap/eser adını), "url" alanına "" yaz; "note" alanına hangi sosyal durumda söylendiğini ve cevabın Türkçesini belirt.`;
+  } else if (contextStyle === 'mesel') {
+    contextInstruction =
+      preFetchedContexts.length >= 2
+        ? `Yukarıdaki gerçek basın/köşe yazısı cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`
+        : `Bu bir MESEL (atasözü / kıssa-i mesel) ifadesidir. Güncel medyada yoksa Arap edebiyatı kitapları, hikâye kitapları, klasik/modern hitabet metinleri veya köşe yazılarından KISA (1-2 kısa cümle, uzun paragraf OLMAYACAK, max ~30 kelime) 2 adet bağlam örneği ver. "source" alanında kitabın/alanın türünü ve varsa eser/yazar adını açıkça belirt (örn: "Edebiyat Kitabı — ...", "Hikâye / Hitabet Metni", veya kurgulanmışsa "Fusha Kullanım (YZ)"), "url" alanına doğrulanan link yoksa "" yaz; "note" alanında hangi bağlamda (edebi anlatım, hitabet, hikâye vb.) kullanıldığını kısaca açıkla.`;
+  } else if (contextStyle === 'tabir') {
+    contextInstruction =
+      preFetchedContexts.length >= 2
+        ? `Yukarıdaki gerçek gazete cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`
+        : `Bu bir TABİR / KALIP ifadesidir. Yukarıda gazete örneği varsa koru; medyada yeterli örnek yoksa edebiyat kitapları, hikâye-hitabet metinleri, iktisat kitapları, hukuk kitapları veya düşünce eserlerinden KISA (1-2 kısa cümle, max ~30 kelime — uzun paragraf YASAK) örneklerle toplamı 2-3 örneğe tamamla. Her örneğin "source" alanında hangi kitap/metin türünden geldiğini açıkça belirt (örn: "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı", veya kurgulanmışsa "Fusha Kullanım (YZ)"), "note" alanında o disiplindeki bağlamını Türkçe belirt; uydurma URL yazma ("url": "").`;
+  } else {
+    contextInstruction = needSearchGrounding
+      ? `Önce Google Arama ile "${word}" (ve çekimlerinin) güncel Arapça gazete/dergi makale gövdelerinde BİZZAT geçtiği 2-3 gerçek, KISA (1-2 cümle) tam cümle bul. Güncel medyada yeterli örnek bulunamazsa, kelimenin doğasına uygun olarak Arapça EDEBİYAT kitapları, HİKÂYE / HİTABET kitapları, İKTİSAT kitapları, HUKUK kitapları veya akademik eserlerden KISA (en fazla 1-2 kısa cümle, max ~30 kelime — kesinlikle uzun paragraf değil!) bağlam örnekleri ekle. Kitap/eser örneklerinde "source" alanında kitap türünü/eserini açıkça belirt (örn: "Edebiyat Kitabı", "Hukuk Kitabı", "İktisat Kitabı", "Hikâye / Hitabet Metni" veya "Fusha Kullanım (YZ)"), "note" alanında bağlamını Türkçe açıkla; asla uydurma gazete adı veya uydurma URL yazma ("url": "").`
+      : `Yukarıdaki gerçek gazete gövde cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`;
+  }
 
   const prompt = `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını (Fusha / Modern Standard Arabic) araştırmacısısın.
 Kullanıcının girdiği Arapça kelime/ifade: "${word}"
@@ -1057,13 +1221,9 @@ KESİN SÖZLÜKBİLİM KURALLARI:
    - "typeTags" yalnızca şu listeden KESİN olarak uyanları içersin: ${TYPE_TAGS.join(', ')}
    - "domainTags" yalnızca şu listeden KESİN olarak uyanları içersin: ${DOMAIN_TAGS.join(', ')}
    - Kelime bu etiketlerden hiçbirine net ve kesin biçimde uymuyorsa İLGİLİ DİZİYİ BOŞ [] BIRAK! Asla tahmini veya zorlama etiket koyma!
-5. BASIN GÖVDE BAĞLAMLARI:
-   - ${
-     needSearchGrounding
-       ? `Google Arama ile "${word}" (ve mazi/muzari/masdar çekimlerinin) güncel Arapça gazete/dergi makale gövdelerinde BİZZAT geçtiği 2-3 gerçek tam cümle bul.`
-       : `Yukarıdaki gerçek gazete gövde cümlelerini AYNEN koru, her biri için Türkçe kullanım notu ve kategori yaz.`
-   }
-   - "contexts" dizisindeki HER "sentence" metninin içinde hedef kelimenin kendisi veya Arapça çekimli hali BİZZAT geçmek ZORUNDADIR.
+5. BAĞLAM ÖRNEKLERİ:
+   - ${contextInstruction}
+   - "contexts" dizisindeki HER "sentence" metninin içinde hedef kelimenin/ifadenin kendisi veya Arapça çekimli hali BİZZAT geçmek ZORUNDADIR.
 
 Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
 {
@@ -1095,39 +1255,165 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
   ]
 }`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const bodyPayload: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 1200,
-    },
-  };
-  if (needSearchGrounding) {
-    bodyPayload.tools = [{ google_search: {} }];
+  const modelsToTry = await discoverLiveFlashModels(apiKey, model);
+  const providersToTry = getProviderOrderForKey(apiKey);
+  let data: any = null;
+  let parsed: Record<string, unknown> | null = null;
+  const providerErrors: string[] = [];
+  let sawValidProviderRateLimit = false;
+
+  outerLoop: for (const provider of providersToTry) {
+    // If Google AI Studio already recognized the key (only rate-limited 429),
+    // don't fall through to Vertex AI and show a misleading billing 403 error.
+    if (provider === 'vertex' && sawValidProviderRateLimit) break;
+
+    const pName = provider === 'vertex' ? 'Vertex AI' : 'Google AI Studio';
+    let providerLastErr = '';
+    for (const modelId of modelsToTry) {
+      const isGemma = modelId.toLowerCase().startsWith('gemma');
+      // Vertex AI Express publisher path doesn't host open Gemma instruction IDs directly
+      if (provider === 'vertex' && isGemma) continue;
+      const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
+
+      const attemptCall = async (
+        withThinkingZero: boolean,
+        withJsonMime: boolean,
+        withSearchTool: boolean
+      ) => {
+        const generationConfig: Record<string, unknown> = {
+          temperature: 0.15,
+          maxOutputTokens: 2048,
+        };
+        if (!isGemma && withThinkingZero && modelId.startsWith('gemini-2.5')) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        if (!isGemma && withJsonMime && !withSearchTool) {
+          generationConfig.responseMimeType = 'application/json';
+        }
+        const bodyPayload: Record<string, unknown> = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig,
+        };
+        if (!isGemma && withSearchTool) {
+          bodyPayload.tools = [{ google_search: {} }];
+        }
+        return fetch(reqInfo.url, {
+          method: 'POST',
+          headers: reqInfo.headers,
+          body: JSON.stringify(bodyPayload),
+        });
+      };
+
+      const initialSearch = !isGemma && needSearchGrounding;
+      let resp = await attemptCall(true, true, initialSearch);
+
+      // Free Tier often blocks/rate-limits google_search grounding tool (429/400/403)
+      // even when normal generateContent has plenty of free quota!
+      // Immediately retry the SAME model without google_search (we already scrape real Arabic newspapers for $0!).
+      if (!resp.ok && initialSearch && (resp.status === 429 || resp.status === 400 || resp.status === 403)) {
+        const errPreview = await resp.text();
+        if (errPreview.includes('API_KEY_INVALID')) {
+          providerLastErr = `${pName} (400): API anahtarı geçersiz.`;
+          providerErrors.push(providerLastErr);
+          continue outerLoop;
+        }
+        resp = await attemptCall(true, true, false);
+      }
+
+      if (!resp.ok && resp.status === 400) {
+        const errText = await resp.text();
+        let gMsg400 = '';
+        try {
+          gMsg400 = String(JSON.parse(errText)?.error?.message || '').trim();
+        } catch {
+          gMsg400 = errText.slice(0, 160);
+        }
+        if (errText.includes('API_KEY_INVALID') || /api key/i.test(gMsg400)) {
+          providerLastErr = `${pName} (400): ${gMsg400 || 'API anahtarı geçersiz.'}`;
+          providerErrors.push(providerLastErr);
+          continue outerLoop;
+        }
+        resp = await attemptCall(false, false, false);
+      }
+
+      // If this model hit a short per-minute RPM limit (429), wait briefly once if Google suggests <= 8s
+      if (!resp.ok && resp.status === 429) {
+        const rateTxt = await resp.text();
+        sawValidProviderRateLimit = true;
+        const retryMatch = rateTxt.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+        const waitSec = retryMatch ? Number(retryMatch[1]) : 0;
+        if (waitSec > 0 && waitSec <= 8) {
+          await new Promise((r) => setTimeout(r, Math.ceil(waitSec * 1000) + 400));
+          resp = await attemptCall(true, true, false);
+        } else {
+          providerLastErr = `${pName}/${modelId} (429): Ücretsiz dakikalık/günlük hız sınırına ulaşıldı; 15–30 sn bekleyip tekrar deneyin.`;
+          continue;
+        }
+      }
+
+      if (resp.ok) {
+        const jsonResp = await resp.json();
+        const cand = jsonResp?.candidates?.[0];
+        const rawText = (cand?.content?.parts || [])
+          .map((p: { text?: string }) => p.text || '')
+          .join('\n');
+        const maybeParsed = extractJsonBlock(rawText);
+        if (maybeParsed) {
+          keyProviderCache.set(apiKey.trim().slice(-12), provider);
+          keyWorkingModelCache.set(apiKey.trim().slice(-12), modelId);
+          data = jsonResp;
+          parsed = maybeParsed;
+          break outerLoop;
+        }
+        providerLastErr = `${pName}/${modelId}: geçersiz JSON döndürdü.`;
+        continue;
+      }
+
+      const errText = await resp.text();
+      let gMsg = '';
+      try {
+        gMsg = String(JSON.parse(errText)?.error?.message || '').trim();
+      } catch {
+        gMsg = errText.slice(0, 160);
+      }
+      if (resp.status === 400 && (errText.includes('API_KEY_INVALID') || /api key/i.test(gMsg))) {
+        providerLastErr = `${pName} (400): ${gMsg || 'API anahtarı geçersiz.'}`;
+        providerErrors.push(providerLastErr);
+        continue outerLoop;
+      }
+      if (resp.status === 401) {
+        providerLastErr = `${pName} (401): ${gMsg || 'Yetkilendirme hatası.'}`;
+        providerErrors.push(providerLastErr);
+        continue outerLoop;
+      }
+      if (resp.status === 403) {
+        providerLastErr = `${pName} (403): ${gMsg}`;
+        providerErrors.push(providerLastErr);
+        continue outerLoop;
+      }
+      if (resp.status === 429) {
+        sawValidProviderRateLimit = true;
+        providerLastErr = `${pName}/${modelId} (429): Ücretsiz dakikalık/günlük hız sınırına ulaşıldı; 15–30 sn bekleyip tekrar deneyin.`;
+        continue;
+      }
+      if (resp.status === 404) {
+        // Don't overwrite a real 429 rate-limit message with an optional fallback model's 404
+        if (!sawValidProviderRateLimit) {
+          providerLastErr = `${pName}/${modelId} (404): ${gMsg || 'Model bulunamadı.'}`;
+        }
+        continue;
+      }
+      providerLastErr = `${pName} (${resp.status}): ${gMsg}`;
+    }
+    if (providerLastErr) {
+      providerErrors.push(providerLastErr);
+    }
   }
 
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(bodyPayload),
-  });
-
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(`Gemini API hatası (${resp.status}): ${errText.slice(0, 220)}`);
+  if (!data || !parsed) {
+    throw new Error(providerErrors.join(' | ') || 'Gemini API yanıt vermedi.');
   }
-
-  const data = await resp.json();
   const candidate = data?.candidates?.[0];
-  const rawText = (candidate?.content?.parts || [])
-    .map((p: { text?: string }) => p.text || '')
-    .join('\n');
-
-  const parsed = extractJsonBlock(rawText);
-  if (!parsed) {
-    throw new Error('YZ yanıtı JSON olarak çözümlenemedi.');
-  }
 
   const groundingChunks: Array<{ web?: { uri?: string; title?: string } }> =
     candidate?.groundingMetadata?.groundingChunks || [];
@@ -1146,15 +1432,31 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
     .filter(Boolean)
     .join(' / ');
 
+  const isRelaxedStyle = contextStyle === 'dua' || contextStyle === 'mesel' || contextStyle === 'tabir';
   const rawContexts = Array.isArray(parsed.contexts) ? parsed.contexts : [];
-  const contexts: PressResult[] = rawContexts
-    .filter(
+  let matchedRawContexts = rawContexts.filter(
+    (c: any) =>
+      c &&
+      typeof c.sentence === 'string' &&
+      c.sentence.trim().length > 10 &&
+      (isRelaxedStyle
+        ? sentenceContainsTargetWord(c.sentence, canonicalWord || word, resolvedForms, true) ||
+          sentenceContainsTargetWord(c.sentence, word, resolvedForms, true)
+        : sentenceContainsTargetWord(c.sentence, canonicalWord || word, resolvedForms, false))
+  );
+
+  // For proverbs / duas / idioms, if Gemini produced valid Arabic contexts with slight classical wording variance,
+  // never discard all of them and return empty [] on the first click!
+  if (isRelaxedStyle && matchedRawContexts.length === 0 && rawContexts.length > 0) {
+    matchedRawContexts = rawContexts.filter(
       (c: any) =>
         c &&
         typeof c.sentence === 'string' &&
-        c.sentence.trim().length > 15 &&
-        sentenceContainsTargetWord(c.sentence, canonicalWord || word, resolvedForms)
-    )
+        (c.sentence.match(/[\u0600-\u06FF]/g) || []).length >= 10
+    );
+  }
+
+  const contexts: PressResult[] = matchedRawContexts
     .map((c: any, idx: number) => ({
       sentence: String(c.sentence).trim(),
       source: String(c.source || 'Arap Basını').trim(),
@@ -1170,9 +1472,7 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
   const typeTags = Array.isArray(parsed.typeTags)
     ? parsed.typeTags.filter((t: unknown): t is string => typeof t === 'string' && TYPE_TAGS.includes(t))
     : [];
-  const domainTags = Array.isArray(parsed.domainTags)
-    ? parsed.domainTags.filter((d: unknown): d is string => typeof d === 'string' && DOMAIN_TAGS.includes(d))
-    : [];
+  const domainTags: string[] = [];
 
   const prepositionUsages: PrepositionUsage[] = Array.isArray(parsed.prepositionUsages)
     ? parsed.prepositionUsages
@@ -1312,6 +1612,106 @@ export function kelimatApiPlugin(): Plugin {
         res.end(JSON.stringify(readDailyQuota()));
       });
 
+      server.middlewares.use('/api/ai-test', (req, res) => {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        let rawBody = '';
+        req.on('data', (chunk) => {
+          rawBody += chunk;
+        });
+        req.on('end', async () => {
+          try {
+            const body = JSON.parse(rawBody || '{}');
+            const apiKey = String(body.apiKey || process.env.GEMINI_API_KEY || '').trim();
+            const preferredModel = String(body.model || 'gemini-2.5-flash').trim();
+            if (!apiKey) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Lütfen önce bir Gemini API anahtarı girin.' }));
+              return;
+            }
+            const modelsToTry = await discoverLiveFlashModels(apiKey, preferredModel);
+            const providersToTry = getProviderOrderForKey(apiKey);
+            const providerErrors: string[] = [];
+            let lastStatus = 502;
+            let sawAiStudioRateLimit = false;
+
+            testOuter: for (const provider of providersToTry) {
+              if (provider === 'vertex' && sawAiStudioRateLimit) break;
+              const pName = provider === 'vertex' ? 'Vertex AI' : 'Google AI Studio';
+              for (const modelId of modelsToTry) {
+                if (provider === 'vertex' && modelId.toLowerCase().startsWith('gemma')) continue;
+                const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
+                const resp = await fetch(reqInfo.url, {
+                  method: 'POST',
+                  headers: reqInfo.headers,
+                  body: JSON.stringify({
+                    contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+                    generationConfig: { maxOutputTokens: 8, temperature: 0 },
+                  }),
+                });
+                if (resp.ok) {
+                  keyProviderCache.set(apiKey.trim().slice(-12), provider);
+                  keyWorkingModelCache.set(apiKey.trim().slice(-12), modelId);
+                  const providerLabel =
+                    provider === 'vertex'
+                      ? `Vertex AI Express (${modelId})`
+                      : `Google AI Studio (${modelId})`;
+                  res.statusCode = 200;
+                  res.end(JSON.stringify({ ok: true, model: providerLabel, quota: readDailyQuota() }));
+                  return;
+                }
+                const errText = await resp.text();
+                let googleMsg = '';
+                try {
+                  const parsedErr = JSON.parse(errText);
+                  googleMsg = String(parsedErr?.error?.message || '').trim();
+                } catch {
+                  googleMsg = errText.slice(0, 180);
+                }
+                if (resp.status === 400 && errText.includes('API_KEY_INVALID')) {
+                  providerErrors.push(`${pName}: API anahtarı geçersiz.`);
+                  lastStatus = 401;
+                  continue testOuter;
+                }
+                if (resp.status === 401) {
+                  providerErrors.push(
+                    `${pName} (401): ${googleMsg || 'Yetkilendirme hatası — yeni AQ anahtarları ~1 dk içinde aktifleşir.'}`
+                  );
+                  lastStatus = 401;
+                  continue testOuter;
+                }
+                if (resp.status === 403) {
+                  providerErrors.push(`${pName} (403): ${googleMsg || 'Bu projede API etkin değil.'}`);
+                  lastStatus = 403;
+                  continue testOuter;
+                }
+                if (resp.status === 429) {
+                  sawAiStudioRateLimit = true;
+                  if (!providerErrors.some((e) => e.includes('(429)'))) {
+                    providerErrors.push(`${pName} (429): Dakikalık/günlük ücretsiz hız sınırı dolu. 15–30 sn bekleyip tekrar deneyin.`);
+                  }
+                  lastStatus = 429;
+                  continue;
+                }
+                if (resp.status === 404 && sawAiStudioRateLimit) continue;
+                providerErrors.push(`${pName} (${resp.status})${googleMsg ? `: ${googleMsg}` : ''}`);
+                lastStatus = resp.status;
+              }
+            }
+            const combinedError = providerErrors.join(' | ') || 'Bağlantı kurulamadı.';
+            res.statusCode = lastStatus;
+            res.end(JSON.stringify({ ok: false, error: combinedError }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err?.message || 'Test sırasında hata oluştu.' }));
+          }
+        });
+      });
+
       server.middlewares.use('/api/article-reader', async (req, res) => {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         if (req.method !== 'GET') {
@@ -1404,9 +1804,13 @@ export function kelimatApiPlugin(): Plugin {
             const word = String(body.word || '').trim();
             const meaning = String(body.meaning || '').trim();
             const forms = String(body.forms || '').trim();
+            const typeTags: string[] = Array.isArray(body.typeTags)
+              ? body.typeTags.map((t: unknown) => String(t).trim()).filter(Boolean)
+              : [];
             const domains: string[] = Array.isArray(body.domains) ? body.domains : [];
             const onlyContexts = Boolean(body.onlyContexts);
             const apiKey = String(body.apiKey || process.env.GEMINI_API_KEY || '').trim();
+            const model = String(body.model || 'gemini-2.5-flash').trim();
 
             if (!word) {
               res.statusCode = 400;
@@ -1414,8 +1818,10 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
+            const contextStyle = detectContextStyle(word, typeTags);
+
             // Serve cached AI/press enrichment immediately (saves latency + daily AI quota!)
-            const enrichCacheKey = `${stripHarakat(word)}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
+            const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
             const cachedEnrich = getCached(aiEnrichCache, enrichCacheKey);
             if (cachedEnrich) {
               res.statusCode = 200;
@@ -1429,11 +1835,17 @@ export function kelimatApiPlugin(): Plugin {
             const combinedLocalForms = [forms, word, localMorph.forms].filter(Boolean).join(' / ');
 
             // 2. Fetch real full-body article sentences ($0 search cost)
-            const bodyContexts = await fetchLiveArabicPressBodyContexts(
-              searchWord,
-              domains,
-              combinedLocalForms
-            );
+            // Skip slow newspaper scraping for Dua/Nezaket and Mesel when Gemini API is active
+            // so literary/dialogue contexts return immediately (~1-2s) on the very first click!
+            const skipPressScrape =
+              contextStyle === 'dua' || (contextStyle === 'mesel' && Boolean(apiKey));
+            const bodyContexts = skipPressScrape
+              ? []
+              : await fetchLiveArabicPressBodyContexts(
+                  searchWord,
+                  domains,
+                  combinedLocalForms
+                );
 
             if (apiKey) {
               const quotaBefore = readDailyQuota();
@@ -1467,9 +1879,11 @@ export function kelimatApiPlugin(): Plugin {
               try {
                 const aiResult = await callGeminiEnrich({
                   apiKey,
+                  model,
                   word,
                   meaning,
                   forms: combinedLocalForms,
+                  typeTags,
                   domains,
                   onlyContexts,
                   preFetchedContexts: bodyContexts,
@@ -1518,11 +1932,16 @@ export function kelimatApiPlugin(): Plugin {
                   quota: quotaAfter,
                   warning:
                     aiResult.contexts.length === 0
-                      ? 'Güncel gazete gövdelerinde bu kelimenin birebir geçtiği cümle bulunamadı.'
+                      ? 'Bu ifade için doğrulanmış bağlam cümlesi üretilemedi.'
+                      : contextStyle === 'dua'
+                      ? 'Dua/nezaket ifadesi için doğal Fusha diyalog örnekleri (YZ) oluşturuldu.'
                       : undefined,
                   data: aiResult,
                 };
-                setCached(aiEnrichCache, enrichCacheKey, responsePayload);
+                // Never cache empty context results so retrying works immediately
+                if (aiResult.contexts.length > 0) {
+                  setCached(aiEnrichCache, enrichCacheKey, responsePayload);
+                }
 
                 res.statusCode = 200;
                 res.end(JSON.stringify(responsePayload));
@@ -1562,7 +1981,9 @@ export function kelimatApiPlugin(): Plugin {
                 mode: 'press-live-fallback',
                 quota: readDailyQuota(),
                 warning:
-                  'Anahtarsız modda yalnızca kesin bilinen kalıplar mazi/kök/etiket olarak doldurulur; emin olunmayan etiketler boş bırakılır. Tüm Arapça kökler ve harf-i cer anlamları için Ayarlar’dan Gemini API anahtarı ekleyin.',
+                  contextStyle === 'dua' || contextStyle === 'mesel'
+                    ? 'Dua, nezaket ve mesel ifadeleri haber sitelerinde nadiren geçer; doğal Fusha diyalog/kullanım örnekleri üretmek için Ayarlar’dan ücretsiz Gemini API anahtarı ekleyin.'
+                    : 'Anahtarsız modda yalnızca kesin bilinen kalıplar mazi/kök/etiket olarak doldurulur; emin olunmayan etiketler boş bırakılır. Tüm Arapça kökler ve harf-i cer anlamları için Ayarlar’dan Gemini API anahtarı ekleyin.',
                 data: {
                   canonicalWord: localMorph.canonicalWord,
                   vocalizedWord: localMorph.canonicalWord,

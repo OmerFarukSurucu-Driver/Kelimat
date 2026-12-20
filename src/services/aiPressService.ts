@@ -58,10 +58,150 @@ export interface ArticleReaderResponse {
 }
 
 const API_KEY_STORAGE = 'kelimat_gemini_api_key';
+const MODEL_STORAGE = 'kelimat_gemini_model';
 const AUTO_ENRICH_STORAGE = 'kelimat_auto_enrich_on_save';
 const API_BASE_STORAGE = 'kelimat_api_base_url';
 const CLIENT_QUOTA_STORAGE = 'kelimat_client_ai_quota_v1';
 const DAILY_AI_WORD_LIMIT = 100;
+
+export const GEMINI_MODEL_OPTIONS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Önerilen — En Yüksek Doğruluk)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Hızlı & Ekonomik)' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Alternatif / Yedek)' },
+] as const;
+
+export function getSavedGeminiModel(): string {
+  try {
+    const saved = localStorage.getItem(MODEL_STORAGE);
+    if (saved && GEMINI_MODEL_OPTIONS.some((m) => m.id === saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'gemini-2.5-flash';
+}
+
+export function saveGeminiModel(model: string): void {
+  try {
+    if (GEMINI_MODEL_OPTIONS.some((m) => m.id === model)) {
+      localStorage.setItem(MODEL_STORAGE, model);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Merges newly inferred semantic domain tags (Basın, Siyaset, Ekonomi, etc.)
+ * while ALWAYS preserving existing curriculum/unit tags (1. Ünite, Okuma, Tabirler, etc.).
+ */
+export function mergeDomainTagsPreservingCurriculum(
+  existingTags: string[] = [],
+  incomingAiTags?: string[]
+): string[] {
+  const standardDomainSet = new Set<string>(DOMAIN_TAGS);
+  const curriculumTags = existingTags.filter((t) => !standardDomainSet.has(t));
+  const aiDomains = Array.isArray(incomingAiTags)
+    ? incomingAiTags.filter((t) => standardDomainSet.has(t))
+    : existingTags.filter((t) => standardDomainSet.has(t));
+  return Array.from(new Set([...curriculumTags, ...aiDomains]));
+}
+
+function buildDirectGeminiRequest(
+  apiKey: string,
+  modelId: string,
+  provider: 'aistudio' | 'vertex' = 'aistudio'
+): {
+  url: string;
+  headers: Record<string, string>;
+} {
+  const cleanKey = apiKey.trim();
+  if (provider === 'vertex') {
+    return {
+      url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelId}:generateContent`,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+    };
+  }
+  return {
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent`,
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+  };
+}
+
+export async function testGeminiConnection(
+  apiKey: string,
+  model?: string
+): Promise<{ ok: boolean; model?: string; error?: string }> {
+  const trimmedKey = apiKey.trim();
+  const targetModel = model || getSavedGeminiModel();
+  if (!trimmedKey) {
+    return { ok: false, error: 'Lütfen önce bir Gemini API anahtarı yapıştırın.' };
+  }
+
+  const endpoint = resolveApiUrl('/api/ai-test');
+  if (endpoint) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: trimmedKey, model: targetModel }),
+      });
+      if (resp.status !== 404 && resp.status !== 405) {
+        return (await resp.json()) as { ok: boolean; model?: string; error?: string };
+      }
+    } catch {
+      // Fall through to direct browser test
+    }
+  }
+
+  // Direct mobile / static PWA test
+  const providersToTry: Array<'aistudio' | 'vertex'> = trimmedKey.startsWith('AQ.')
+    ? ['aistudio', 'vertex']
+    : ['aistudio'];
+  let firstError = '';
+  for (const provider of providersToTry) {
+    try {
+      const reqInfo = buildDirectGeminiRequest(trimmedKey, targetModel, provider);
+      const resp = await fetch(reqInfo.url, {
+        method: 'POST',
+        headers: reqInfo.headers,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+          generationConfig: { maxOutputTokens: 8, temperature: 0 },
+        }),
+      });
+      if (resp.ok) {
+        return {
+          ok: true,
+          model:
+            provider === 'vertex'
+              ? `Vertex AI Express (${targetModel})`
+              : `Google AI Studio (${targetModel})`,
+        };
+      }
+      const txt = await resp.text();
+      let gMsg = '';
+      try {
+        gMsg = String(JSON.parse(txt)?.error?.message || '').trim();
+      } catch {
+        gMsg = '';
+      }
+      if (!firstError) {
+        if (resp.status === 400 && txt.includes('API_KEY_INVALID')) {
+          firstError = 'API anahtarı geçersiz.';
+        } else if (resp.status === 429) {
+          firstError = 'Ücretsiz kota geçici olarak dolu (429). 1 dk bekleyin.';
+        } else {
+          firstError = `Bağlantı hatası (${resp.status})${gMsg ? `: ${gMsg}` : '.'}`;
+        }
+      }
+    } catch (err: unknown) {
+      if (!firstError) {
+        firstError = err instanceof Error ? err.message : 'Bağlantı kurulamadı.';
+      }
+    }
+  }
+  return { ok: false, error: firstError || 'Bağlantı kurulamadı.' };
+}
 
 export function getSavedGeminiKey(): string {
   try {
@@ -190,6 +330,7 @@ async function directMobileGeminiEnrich(params: {
   word: string;
   meaning?: string;
   forms?: string;
+  typeTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
 }): Promise<AIEnrichResponse> {
@@ -220,17 +361,27 @@ async function directMobileGeminiEnrich(params: {
     .slice(0, 6)
     .join(', ');
 
+  const lowerTags = (params.typeTags || []).map((t) => t.toLocaleLowerCase('tr-TR'));
+  const isDua = lowerTags.some((t) => t.includes('dua') || t.includes('nezaket'));
+  const isMeselOrTabir = lowerTags.some((t) => t.includes('mesel') || t.includes('tabir') || t.includes('kalıp'));
+
+  const contextRule = isDua
+    ? '5. Bu bir DUA/NEZAKET ifadesidir: KISA (1-2 cümle, max 25 kelime) 2 adet doğal Fusha günlük diyalog örneği yaz (durum + karşı cevapla), source="Fusha Diyalog (YZ)", url="" olsun.'
+    : isMeselOrTabir
+    ? '5. Bu bir MESEL/TABİR ifadesidir: Medyada yoksa Arapça edebiyat kitapları, hikâye/hitabet metinleri, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime, uzun paragraf yasak) 2 bağlam ver; source alanında kitap/alan türünü belirt (örn. "Edebiyat Kitabı", "Hikâye / Hitabet", "Fusha Kullanım (YZ)"), note alanında bağlamını açıkla, url="" olsun.'
+    : '5. Önce Google Arama ile güncel Arapça gazete gövdelerinden 2-3 KISA tam cümle bul. Medyada bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max 30 kelime) bağlam ekle; source alanında kitap türünü/eserini belirt, note alanında bağlamını Türkçe açıkla, uydurma URL yazma (url="").';
+
   const prompt = `Sen uzman bir Arapça-Türkçe sözlükbilimci ve güncel Arap basını araştırmacısısın.
 Girdi: "${params.word}"
 ${params.meaning ? `Kullanıcı anlamı: "${params.meaning}"` : ''}
 Tercih edilen gazeteler: ${preferredList || 'aljazeera.net, aawsat.com, bbc.com/arabic, alaraby.co.uk'}
 
 KURALLAR:
-1. Fiil/masdar/muzari/emir ne girilirse girilsin 3. tekil eril harekeli MAZİ halini "canonicalWord" yap (sabit harf-i cerliyse sonuna ekle, örn: أَدْلَى بِـ). İsim/tabir ise sözlük halini yaz.
+1. Fiil/masdar/muzari/emir ne girilirse girilsin 3. tekil eril harekeli MAZİ halini "canonicalWord" yap (sabit harf-i cerliyse sonuna ekle, örn: أَدْلَى بِـ). İsim/tabir/dua/mesel ise sözlük halini yaz.
 2. "morphology.root" (boşluklu 3/4 harf kök) ve "morphology.forms" (mazi/muzari/emir/masdar) alanlarını çıkar.
 3. "prepositionUsages": Kelime hangi harf-i cerlerle kullanılıyorsa her biri için {"preposition","meaning"} yaz; yoksa [].
 4. "typeTags" (${TYPE_TAGS.join(', ')}) ve "domainTags" (${DOMAIN_TAGS.join(', ')}): Yalnızca KESİN uyanları seç, uymuyorsa [] boş bırak.
-5. Google Arama ile hedef kelimenin bizzat geçtiği 2-3 gerçek güncel Arapça gazete cümlesi bul.
+${contextRule}
 
 YALNIZCA geçerli JSON döndür:
 {
@@ -246,19 +397,54 @@ YALNIZCA geçerli JSON döndür:
   "contexts": [{ "sentence": "", "source": "", "category": "Basın", "date": "", "url": "", "note": "" }]
 }`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      tools: [{ google_search: {} }],
-      generationConfig: { temperature: 0.1, maxOutputTokens: 1200 },
-    }),
-  });
+  const selectedModel = getSavedGeminiModel();
+  const isGemma = selectedModel.toLowerCase().startsWith('gemma');
+  const useSearch = !isGemma && !isDua && !isMeselOrTabir;
+  const mobileGenConfig: Record<string, unknown> = { temperature: 0.15, maxOutputTokens: 2048 };
+  if (!isGemma && selectedModel.startsWith('gemini-2.5')) {
+    mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  if (!isGemma && !useSearch) {
+    mobileGenConfig.responseMimeType = 'application/json';
+  }
+  const mobilePayload: Record<string, unknown> = {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: mobileGenConfig,
+  };
+  if (useSearch) {
+    mobilePayload.tools = [{ google_search: {} }];
+  }
 
-  if (!resp.ok) {
-    throw new Error(`Gemini API hatası (${resp.status})`);
+  const providersToTry: Array<'aistudio' | 'vertex'> =
+    !isGemma && apiKey.trim().startsWith('AQ.') ? ['aistudio', 'vertex'] : ['aistudio'];
+  let resp: Response | null = null;
+  for (const provider of providersToTry) {
+    const reqInfo = buildDirectGeminiRequest(apiKey, selectedModel, provider);
+    let attempt = await fetch(reqInfo.url, {
+      method: 'POST',
+      headers: reqInfo.headers,
+      body: JSON.stringify(mobilePayload),
+    });
+    if (!attempt.ok && useSearch && (attempt.status === 429 || attempt.status === 400 || attempt.status === 403)) {
+      const noSearchGenConfig = { ...mobileGenConfig, responseMimeType: 'application/json' };
+      const noSearchPayload = {
+        contents: mobilePayload.contents,
+        generationConfig: noSearchGenConfig,
+      };
+      attempt = await fetch(reqInfo.url, {
+        method: 'POST',
+        headers: reqInfo.headers,
+        body: JSON.stringify(noSearchPayload),
+      });
+    }
+    resp = attempt;
+    if (attempt.ok) break;
+    if (attempt.status === 429) break;
+    if (attempt.status !== 400 && attempt.status !== 401 && attempt.status !== 403) break;
+  }
+
+  if (!resp || !resp.ok) {
+    throw new Error(`Gemini API hatası (${resp?.status || 'ağ'})`);
   }
 
   const rawJson = await resp.json();
@@ -281,7 +467,8 @@ YALNIZCA geçerli JSON döndür:
 
   const contexts: EnrichedPressContext[] = (Array.isArray(parsed.contexts) ? parsed.contexts : [])
     .filter((c: any) => {
-      if (!c?.sentence || typeof c.sentence !== 'string') return false;
+      if (!c?.sentence || typeof c.sentence !== 'string' || c.sentence.trim().length < 10) return false;
+      if (isDua || isMeselOrTabir) return true;
       return highlightArabicSentence(c.sentence, canonicalWord, formsStr).some((s) => s.match);
     })
     .map((c: any, idx: number) => ({
@@ -370,6 +557,7 @@ export async function enrichWordWithAI(params: {
   word: string;
   meaning?: string;
   forms?: string;
+  typeTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
 }): Promise<AIEnrichResponse> {
@@ -379,6 +567,7 @@ export async function enrichWordWithAI(params: {
   }
 
   const apiKey = getSavedGeminiKey();
+  const model = getSavedGeminiModel();
   try {
     const resp = await fetch(endpoint, {
       method: 'POST',
@@ -387,9 +576,11 @@ export async function enrichWordWithAI(params: {
         word: params.word,
         meaning: params.meaning || '',
         forms: params.forms || '',
+        typeTags: params.typeTags || [],
         domains: params.domains || [],
         onlyContexts: Boolean(params.onlyContexts),
         apiKey,
+        model,
       }),
     });
 
