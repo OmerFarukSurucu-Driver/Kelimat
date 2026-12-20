@@ -68,6 +68,7 @@ export const AudioPlayer = React.memo(function AudioPlayer({
 
 interface BlobImageProps {
   blob?: Blob | null;
+  src?: string | null;
   alt?: string;
   className?: string;
   onClick?: () => void;
@@ -75,6 +76,7 @@ interface BlobImageProps {
 
 export const BlobImage = React.memo(function BlobImage({
   blob,
+  src,
   alt = 'Görsel',
   className = '',
   onClick,
@@ -82,16 +84,16 @@ export const BlobImage = React.memo(function BlobImage({
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!blob) {
-      setUrl(null);
-      return;
+    if (blob) {
+      const objUrl = URL.createObjectURL(blob);
+      setUrl(objUrl);
+      return () => {
+        URL.revokeObjectURL(objUrl);
+      };
     }
-    const objUrl = URL.createObjectURL(blob);
-    setUrl(objUrl);
-    return () => {
-      URL.revokeObjectURL(objUrl);
-    };
-  }, [blob]);
+    setUrl(src || null);
+    return undefined;
+  }, [blob, src]);
 
   if (!url) return null;
   return (

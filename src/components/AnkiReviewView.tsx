@@ -11,7 +11,7 @@ interface AnkiReviewViewProps {
   entries: WordEntry[];
   dueStats: DueStats;
   onUpdateEntry: (entry: WordEntry) => Promise<void>;
-  onOpenLightbox: (blob: Blob) => void;
+  onOpenLightbox: (media: Blob | string) => void;
 }
 
 export default function AnkiReviewView({
@@ -121,29 +121,32 @@ export default function AnkiReviewView({
   if (sessionQueue === null) {
     return (
       <div className="max-w-2xl mx-auto">
-        <div className="border border-[var(--border-strong)] bg-[var(--bg-elevated)]">
-          <div className="grid grid-cols-3 divide-x divide-[var(--border-strong)] border-b border-[var(--border-strong)]">
-            <div className="p-4 text-center">
-              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)]">
-                YENİ
-              </div>
-              <div className="font-mono-swiss text-2xl font-semibold text-[var(--accent-text)] mt-1">
+        <div className="pb-6 mb-8 border-b border-[var(--border-strong)]">
+          <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
+            Aralıklı Tekrar
+          </h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            SM-2 hafıza algoritması ile vadesi gelen kelimeleri pekiştirin.
+          </p>
+        </div>
+
+        <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
+            <div className="p-5 text-center">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">Yeni</div>
+              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--accent-text)] mt-1">
                 {String(dueStats.newCount).padStart(2, '0')}
               </div>
             </div>
-            <div className="p-4 text-center">
-              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)]">
-                ÖĞRENİLİYOR
-              </div>
-              <div className="font-mono-swiss text-2xl font-semibold text-[var(--signal-red)] mt-1">
+            <div className="p-5 text-center">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">Öğreniliyor</div>
+              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--signal-red)] mt-1">
                 {String(dueStats.learningCount).padStart(2, '0')}
               </div>
             </div>
-            <div className="p-4 text-center">
-              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)]">
-                TEKRAR
-              </div>
-              <div className="font-mono-swiss text-2xl font-semibold text-[var(--text-primary)] mt-1">
+            <div className="p-5 text-center">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">Tekrar</div>
+              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] mt-1">
                 {String(dueStats.reviewCount).padStart(2, '0')}
               </div>
             </div>
@@ -289,13 +292,13 @@ export default function AnkiReviewView({
         </div>
       </div>
 
-      <div className="border border-[var(--border-strong)] bg-[var(--bg-elevated)]">
-        <div className="p-8 sm:p-10 text-center border-b border-[var(--border-subtle)]">
-          <div className="flex items-center justify-center gap-2 mb-5">
+      <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+        <div className="p-9 sm:p-12 text-center border-b border-[var(--border-subtle)]">
+          <div className="flex items-center justify-center gap-1.5 mb-6">
             {(currentCard.typeTags || []).map((t) => (
               <span
                 key={t}
-                className="font-mono-swiss text-[10px] uppercase px-2 py-0.5 border border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)]"
               >
                 {t}
               </span>
@@ -303,11 +306,11 @@ export default function AnkiReviewView({
           </div>
 
           {direction === 'ar-tr' ? (
-            <div className="font-arabic text-4xl sm:text-5xl font-bold text-[var(--text-primary)] mb-4">
+            <div className="font-arabic text-5xl sm:text-6xl font-bold text-[var(--text-primary)] mb-4">
               {currentCard.word}
             </div>
           ) : (
-            <div className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mb-4">
+            <div className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mb-4">
               {currentCard.meaning}
             </div>
           )}
@@ -410,12 +413,14 @@ export default function AnkiReviewView({
                 </div>
               </div>
 
-              {currentCard.imageBlob && (
+              {(currentCard.imageBlob || currentCard.imageUrl) && (
                 <div className="flex justify-center pt-2">
                   <BlobImage
                     blob={currentCard.imageBlob}
-                    onClick={() => onOpenLightbox(currentCard.imageBlob!)}
-                    className="h-32 object-contain border border-[var(--border-strong)] cursor-zoom-in"
+                    src={currentCard.imageUrl}
+                    alt={currentCard.meaning}
+                    onClick={() => onOpenLightbox((currentCard.imageBlob || currentCard.imageUrl)!)}
+                    className="h-36 max-w-xs object-cover border border-[var(--border-strong)] cursor-zoom-in"
                   />
                 </div>
               )}

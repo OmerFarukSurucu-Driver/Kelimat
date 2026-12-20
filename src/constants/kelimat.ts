@@ -17,6 +17,160 @@ export const TYPE_TAGS = [
 
 export const DOMAIN_TAGS: readonly string[] = [] as const;
 
+export const SAMPLE_NOUN_PHOTOS: Record<string, { imageUrl: string; imageCredit: string }> = {
+  'qasid4-119': {
+    imageUrl: '/images/samples/mukhallal.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA (Beyoğlu)',
+  },
+  'qasid4-115': {
+    imageUrl: '/images/samples/tabaq.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA (Petra)',
+  },
+  'qasid4-098': {
+    imageUrl: '/images/samples/inaa.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA 3.0',
+  },
+  'qasid4-053': {
+    imageUrl: '/images/samples/rai.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA',
+  },
+  'qasid4-030': {
+    imageUrl: '/images/samples/hirfa.jpg',
+    imageCredit: 'Wikimedia Commons · CC0 Kamu Malı',
+  },
+};
+
+export const SAMPLE_TOP_ILLUSTRATED_ENTRIES: WordEntry[] = [
+  {
+    id: 'sample-noun-busala',
+    word: 'بُوصَلَةٌ',
+    wordPlain: stripHarakat('بُوصَلَةٌ'),
+    meaning: 'Pusula, yön bulucu; mecazen yol haritası',
+    nuance: 'Modern Arap basınında hem denizcilik/coğrafya pusulası hem de "البوصلة الأخلاقية" (ahlaki pusula) ve "البوصلة السياسية" (siyasi istikamet) tamlamalarında çok sık kullanılır.',
+    dateKey: '2026-12-20',
+    createdAt: new Date(2026, 11, 20, 16, 45, 0).getTime(),
+    typeTags: ['İsim'],
+    domainTags: [],
+    morphology: {
+      root: 'ب ص ل',
+      forms: 'بُوصَلَةٌ (ج: بُوصَلَاتٌ)',
+      preposition: '',
+    },
+    prepositionUsages: [],
+    synonyms: ['مُؤَشِّرٌ', 'دَلِيلٌ'],
+    antonyms: [],
+    imageUrl: '/images/samples/busala.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA 4.0',
+    contexts: [
+      {
+        id: 'ctx-busala-1',
+        sentence: 'يَعْتَمِدُ الرَّحَّالَةُ فِي الصَّحْرَاءِ عَلَى البُوصَلَةِ لِتَحْدِيدِ الجِهَاتِ الأَرْبَعِ بِدِقَّةٍ.',
+        source: 'Fusha Kullanım (Örnek)',
+        category: '',
+        date: '20.12.2026',
+        note: 'Gerçek anlamda yön tayin etmek için pusula kullanımı.',
+      },
+    ],
+    srs: createInitialSRS(),
+  },
+  {
+    id: 'sample-noun-manara',
+    word: 'مَنَارَةٌ',
+    wordPlain: stripHarakat('مَنَارَةٌ'),
+    meaning: 'Deniz feneri; ışık kaynağı, ilim ve rehberlik merkezi',
+    nuance: 'Hem kıyıdaki deniz fenerini (مَنَارَةُ الإِسْكَنْدَرِيَّةِ — İskenderiye Feneri) hem de edebî metinlerde "مَنَارَةُ العِلْمِ" (ilim feneri / ocağı) anlamını taşır.',
+    dateKey: '2026-12-20',
+    createdAt: new Date(2026, 11, 20, 16, 40, 0).getTime(),
+    typeTags: ['İsim'],
+    domainTags: [],
+    morphology: {
+      root: 'ن و ر',
+      forms: 'مَنَارَةٌ (ج: مَنَارَاتٌ / مَنَاوِرُ)',
+      preposition: '',
+    },
+    prepositionUsages: [],
+    synonyms: ['فَنَارٌ', 'مِشْعَلٌ'],
+    antonyms: [],
+    imageUrl: '/images/samples/manara.jpg',
+    imageCredit: 'Wikimedia Commons · CC BY-SA 3.0',
+    contexts: [
+      {
+        id: 'ctx-manara-1',
+        sentence: 'تُرْشِدُ المَنَارَةُ السُّفُنَ العَابِرَةَ فِي اللَّيَالِي العَاصِفَةِ نَحْوَ المِينَاءِ الآمِنِ.',
+        source: 'Fusha Kullanım (Örnek)',
+        category: '',
+        date: '20.12.2026',
+        note: 'Fırtınalı gecelerde gemilere yol gösteren deniz feneri anlamında.',
+      },
+    ],
+    srs: createInitialSRS(),
+  },
+  {
+    id: 'sample-noun-qantara',
+    word: 'قَنْطَرَةٌ',
+    wordPlain: stripHarakat('قَنْطَرَةٌ'),
+    meaning: 'Kemerli taş köprü, su kemeri, geçit',
+    nuance: 'Klasik ve modern Arapçada özellikle kemerli taş köprüler için kullanılır; "جِسْرٌ" kelimesiyle yakın anlamlıdır ancak mimari kemer vurgusu taşır.',
+    dateKey: '2026-12-19',
+    createdAt: new Date(2026, 11, 19, 16, 30, 0).getTime(),
+    typeTags: ['İsim'],
+    domainTags: [],
+    morphology: {
+      root: 'ق ن ط ر',
+      forms: 'قَنْطَرَةٌ (ج: قَنَاطِرُ)',
+      preposition: '',
+    },
+    prepositionUsages: [],
+    synonyms: ['جِسْرٌ', 'مَعْبَرٌ'],
+    antonyms: [],
+    imageUrl: '/images/samples/qantara.jpg',
+    imageCredit: 'Wikimedia Commons · Kamu Malı',
+    contexts: [
+      {
+        id: 'ctx-qantara-1',
+        sentence: 'عَبَرَتِ القَافِلَةُ النَّهْرَ فَوْقَ قَنْطَرَةٍ حَجَرِيَّةٍ قَدِيمَةٍ تَعُودُ إِلَى قُرُونٍ خَلَتْ.',
+        source: 'Edebiyat / Tarih Anlatımı (Örnek)',
+        category: '',
+        date: '19.12.2026',
+        note: 'Asırlık kemerli taş köprü betimlemesi.',
+      },
+    ],
+    srs: createInitialSRS(),
+  },
+  {
+    id: 'sample-noun-makhtuta',
+    word: 'مَخْطُوطَةٌ',
+    wordPlain: stripHarakat('مَخْطُوطَةٌ'),
+    meaning: 'El yazması eser, yazma nüsha',
+    nuance: 'Kültür, tarih ve edebiyat haberlerinde "تَحْقِيقُ المَخْطُوطَاتِ" (el yazmalarının tahkiki) ve "دَارُ المَخْطُوطَاتِ" (yazma eserler kütüphanesi) tamlamalarında yer alır.',
+    dateKey: '2026-12-18',
+    createdAt: new Date(2026, 11, 18, 16, 20, 0).getTime(),
+    typeTags: ['İsim'],
+    domainTags: [],
+    morphology: {
+      root: 'خ ط ط',
+      forms: 'مَخْطُوطَةٌ (ج: مَخْطُوطَاتٌ)',
+      preposition: '',
+    },
+    prepositionUsages: [],
+    synonyms: ['مَخْطُوطٌ', 'نُسْخَةٌ خَطِّيَّةٌ'],
+    antonyms: ['مَطْبُوعَةٌ'],
+    imageUrl: '/images/samples/makhtuta.jpg',
+    imageCredit: 'Wikimedia Commons · İbnü’l-Bevvâb (Kamu Malı)',
+    contexts: [
+      {
+        id: 'ctx-makhtuta-1',
+        sentence: 'تَحْتَفِظُ المَكْتَبَةُ بِمَخْطُوطَةٍ نَادِرَةٍ كُتِبَتْ بِخَطِّ النَّسْخِ المُذَهَّبِ قَبْلَ أَلْفِ عَامٍ.',
+        source: 'Kültür / Kitap Metni (Örnek)',
+        category: '',
+        date: '18.12.2026',
+        note: 'Tezhipli nesih hatla yazılmış nadir el yazması bağlamı.',
+      },
+    ],
+    srs: createInitialSRS(),
+  },
+];
+
 export const DEFAULT_PRESS_SOURCES: PressSource[] = [
   { id: 'aawsat', name: "Şarku'l-Evsat", domain: 'aawsat.com', type: 'google' },
   { id: 'aljazeera', name: 'El-Cezire', domain: 'aljazeera.net', type: 'google' },

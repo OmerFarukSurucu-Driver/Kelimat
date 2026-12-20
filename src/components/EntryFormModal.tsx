@@ -63,6 +63,8 @@ export default function EntryFormModal({
   // Media State (Manual for now; YouTube AI clips planned for next phase)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(initialEntry?.audioBlob || null);
   const [imageBlob, setImageBlob] = useState<Blob | null>(initialEntry?.imageBlob || null);
+  const [imageUrl, setImageUrl] = useState<string | undefined>(initialEntry?.imageUrl);
+  const [imageCredit, setImageCredit] = useState<string | undefined>(initialEntry?.imageCredit);
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [mediaError, setMediaError] = useState('');
@@ -321,6 +323,8 @@ export default function EntryFormModal({
       antonyms: finalAntonyms,
       audioBlob: audioBlob || undefined,
       imageBlob: imageBlob || undefined,
+      imageUrl: imageBlob ? undefined : imageUrl,
+      imageCredit: imageBlob ? undefined : imageCredit,
       youtubeClips: initialEntry?.youtubeClips || [],
       contexts: finalContexts,
       srs: initialEntry?.srs || createInitialSRS(),
@@ -739,15 +743,20 @@ export default function EntryFormModal({
                     className="hidden"
                   />
                 </label>
-                {imageBlob && (
+                {(imageBlob || imageUrl) && (
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <BlobImage
                       blob={imageBlob}
+                      src={imageUrl}
                       className="h-12 w-16 object-cover border border-[var(--border-strong)]"
                     />
                     <button
                       type="button"
-                      onClick={() => setImageBlob(null)}
+                      onClick={() => {
+                        setImageBlob(null);
+                        setImageUrl(undefined);
+                        setImageCredit(undefined);
+                      }}
                       className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
                     >
                       Kaldır

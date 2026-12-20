@@ -3,74 +3,75 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   KELİMAT — SWISS INTERNATIONAL TYPOGRAPHIC STYLE
-   Two-color architectural palette: Electric Blue (#0033FF) + Signal Red (#E60012)
-   Zero border-radius, strict 1px structural rules, flat color planes.
+   KELİMAT — ZURICH GALLERY SWISS × CLASSICAL ARABIC LEXICON
+   Gallery paper ground (#FAF9F5) + crisp white plates (#FFFFFF)
+   Iconic two-color system: Electric Ultramarine (#0033FF) + Signal Vermilion (#E60012)
+   Zero border-radius, refined hairline rules, deliberate typographic hierarchy.
    ============================================================================ */
 
 :root {
-  --bg-app: #ffffff;
-  --bg-surface: #f2f2ee;
+  --bg-app: #faf9f5;
+  --bg-surface: #f1f0ea;
   --bg-elevated: #ffffff;
-  --bg-subtle: #e6e6e0;
-  --bg-ink: #0a0a0a;
-  --text-on-ink: #ffffff;
+  --bg-subtle: #e7e5dd;
+  --bg-ink: #121211;
+  --text-on-ink: #faf9f5;
 
-  --border-subtle: #d4d4ce;
-  --border-strong: #0a0a0a;
+  --border-subtle: #dedcd3;
+  --border-strong: #121211;
 
-  --text-primary: #0a0a0a;
-  --text-secondary: #52524e;
-  --text-muted: #70706b;
+  --text-primary: #121211;
+  --text-secondary: #57564f;
+  --text-muted: #78766e;
 
-  /* Swiss Electric Blue — Primary action, active state, AI & press intelligence */
+  /* Swiss Electric Ultramarine — Primary action, active state, density, AI & highlights */
   --accent: #0033ff;
   --accent-rgb: 0, 51, 255;
-  --accent-hover: #0026cc;
-  --accent-soft: #e8eeff;
+  --accent-hover: #0024c7;
+  --accent-soft: #ebf0ff;
   --accent-text: #0033ff;
 
-  /* Swiss Signal Red — Urgency, SRS due badge, brand index mark, destructive */
+  /* Swiss Signal Vermilion — Urgent SRS due badge, today mark, brand punctuation, destructive */
   --signal-red: #e60012;
-  --signal-red-hover: #bd000f;
-  --signal-red-soft: #ffeaec;
+  --signal-red-hover: #c2000f;
+  --signal-red-soft: #ffebed;
   --danger: #e60012;
-  --danger-hover: #bd000f;
-  --danger-soft: #ffeaec;
+  --danger-hover: #c2000f;
+  --danger-soft: #ffebed;
 
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 }
 
 .dark {
-  --bg-app: #0b0b0d;
-  --bg-surface: #141418;
-  --bg-elevated: #101014;
-  --bg-subtle: #1d1d24;
-  --bg-ink: #f4f4f0;
-  --text-on-ink: #0b0b0d;
+  --bg-app: #0d0e12;
+  --bg-surface: #161820;
+  --bg-elevated: #12141a;
+  --bg-subtle: #1f222d;
+  --bg-ink: #f2f1ec;
+  --text-on-ink: #0d0e12;
 
-  --border-subtle: #2b2b33;
-  --border-strong: #eaeae4;
+  --border-subtle: #282c38;
+  --border-strong: #eceae4;
 
-  --text-primary: #f4f4f0;
-  --text-secondary: #a2a29c;
-  --text-muted: #7e7e78;
+  --text-primary: #f2f1ec;
+  --text-secondary: #a4a6b0;
+  --text-muted: #7c7f8c;
 
-  /* Luminous Electric Blue for dark ground (>= 4.5:1) */
-  --accent: #3b6bff;
-  --accent-rgb: 59, 107, 255;
-  --accent-hover: #5c85ff;
-  --accent-soft: rgba(59, 107, 255, 0.16);
-  --accent-text: #6b91ff;
+  /* Luminous Electric Cobalt for dark studio ground (>= 4.5:1) */
+  --accent: #4d79ff;
+  --accent-rgb: 77, 121, 255;
+  --accent-hover: #698fff;
+  --accent-soft: rgba(77, 121, 255, 0.16);
+  --accent-text: #7ca0ff;
 
-  /* Luminous Signal Red for dark ground */
-  --signal-red: #ff3344;
-  --signal-red-hover: #ff5260;
-  --signal-red-soft: rgba(255, 51, 68, 0.16);
-  --danger: #ff3344;
-  --danger-hover: #ff5260;
-  --danger-soft: rgba(255, 51, 68, 0.16);
+  /* Luminous Signal Vermilion for dark studio ground */
+  --signal-red: #ff3b4b;
+  --signal-red-hover: #ff5967;
+  --signal-red-soft: rgba(255, 59, 75, 0.16);
+  --danger: #ff3b4b;
+  --danger-hover: #ff5967;
+  --danger-soft: rgba(255, 59, 75, 0.16);
 }
 
 @layer base {
@@ -79,6 +80,7 @@
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-family: 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
@@ -86,7 +88,7 @@
     min-height: 100dvh;
   }
 
-  /* Strict Swiss geometry: knife-edge inputs & controls */
+  /* Strict Swiss geometry: knife-edge controls */
   input,
   textarea,
   select,
@@ -99,6 +101,24 @@
   [role="button"] {
     touch-action: manipulation;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: rgba(var(--accent-rgb), 0.18);
+    color: var(--text-primary);
+  }
+}
+
+/* Architectural Display Font for brand, numerals, and section titles */
+.font-display {
+  font-family: 'Space Grotesk', 'IBM Plex Sans', sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 .font-mono-swiss {
@@ -106,10 +126,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Classical Editorial Arabic Naskh for headwords, contexts, and flashcards */
 .font-arabic {
-  font-family: 'IBM Plex Sans Arabic', 'Noto Naskh Arabic', sans-serif;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', 'Noto Naskh Arabic', serif;
   direction: rtl;
-  line-height: 1.95;
+  line-height: 2.05;
+  letter-spacing: 0;
+}
+
+/* Clean Sans Arabic for dense inputs & morphological chips */
+.font-arabic-ui {
+  font-family: 'IBM Plex Sans Arabic', 'Amiri', sans-serif;
+  direction: rtl;
+  line-height: 1.85;
   letter-spacing: 0;
 }
 
@@ -121,15 +150,18 @@
   padding-top: var(--safe-top);
 }
 
-/* Sharp Swiss scrollbar */
+/* Refined minimal scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-surface);
+  background: var(--bg-app);
 }
 ::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+}
+::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
 }
 

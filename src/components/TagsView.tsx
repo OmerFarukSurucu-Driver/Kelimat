@@ -55,23 +55,31 @@ export const TagsView = React.memo(function TagsView({
 
   return (
     <div>
-      <div className="border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 sm:p-5 mb-8">
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-[var(--border-subtle)]">
-          <span className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
-            ETİKET FİLTRESİ
-          </span>
-          {selectedTags.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearTags}
-              className="font-mono-swiss text-xs text-[var(--accent-text)] hover:underline uppercase"
-            >
-              Temizle ({selectedTags.length})
-            </button>
-          )}
+      {/* Editorial Section Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-6 mb-8 border-b border-[var(--border-strong)]">
+        <div>
+          <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
+            Etiketler
+          </h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)] font-mono-swiss">
+            {entries.length} kayıt gösteriliyor
+          </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        {selectedTags.length > 0 && (
+          <button
+            type="button"
+            onClick={onClearTags}
+            className="h-9 px-3.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--accent-text)] transition-colors self-start sm:self-auto"
+          >
+            Filtreyi temizle ({selectedTags.length})
+          </button>
+        )}
+      </div>
+
+      {/* Filter Plate */}
+      <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 mb-8">
+        <div className="flex flex-wrap gap-2">
           {typeTagList.map((tag) => {
             const active = selectedTags.includes(tag);
             const count = tagCounts.get(tag) || 0;
@@ -83,16 +91,16 @@ export const TagsView = React.memo(function TagsView({
                   setVisibleLimit(PAGE_SIZE);
                   onToggleTag(tag);
                 }}
-                className={`px-2.5 py-1.5 text-xs font-medium border transition-colors inline-flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 text-[13px] font-medium border transition-colors inline-flex items-center gap-2 ${
                   active
                     ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    : 'bg-[var(--bg-app)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <span>{tag}</span>
                 <span
-                  className={`font-mono-swiss text-[10px] ${
-                    active ? 'text-white/80' : 'text-[var(--text-secondary)]'
+                  className={`font-mono-swiss text-[11px] ${
+                    active ? 'text-white/80' : 'text-[var(--text-muted)]'
                   }`}
                 >
                   {count}
@@ -108,31 +116,26 @@ export const TagsView = React.memo(function TagsView({
                 setVisibleLimit(PAGE_SIZE);
                 onToggleTag('__untagged__');
               }}
-              className={`px-2.5 py-1.5 text-xs font-medium border transition-colors inline-flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-[13px] font-medium border transition-colors inline-flex items-center gap-2 ${
                 selectedTags.includes('__untagged__')
                   ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
               }`}
             >
               <span>Etiketsiz</span>
-              <span className="font-mono-swiss text-[10px]">{untaggedCount}</span>
+              <span className="font-mono-swiss text-[11px]">{untaggedCount}</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="flex items-center justify-between pb-3 border-b border-[var(--border-strong)] text-xs font-mono-swiss">
-        <span className="uppercase tracking-widest text-[var(--text-secondary)]">SONUÇLAR</span>
-        <span>{entries.length} KAYIT</span>
-      </div>
-
       {entries.length === 0 ? (
-        <div className="py-12 text-center bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] font-mono-swiss text-xs text-[var(--text-secondary)]">
-          SEÇİLİ ETİKETLERE UYAN KAYIT YOK
+        <div className="py-14 text-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-secondary)]">
+          Seçili etiketlere uyan kayıt bulunamadı.
         </div>
       ) : (
         <>
-          <div className="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
+          <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
             {visibleEntries.map((entry) => (
               <WordListRow
                 key={entry.id}
@@ -144,20 +147,20 @@ export const TagsView = React.memo(function TagsView({
           </div>
 
           {remaining > 0 && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
-                className="px-4 py-2 text-xs font-mono-swiss font-semibold uppercase tracking-wider border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
+                className="px-4 py-2.5 text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
               >
-                {Math.min(PAGE_SIZE, remaining)} Kayıt Daha Göster
+                {Math.min(PAGE_SIZE, remaining)} kayıt daha göster
               </button>
               <button
                 type="button"
                 onClick={() => setVisibleLimit(entries.length)}
-                className="px-4 py-2 text-xs font-mono-swiss font-semibold uppercase tracking-wider border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+                className="px-4 py-2.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
               >
-                Tümünü Göster ({entries.length})
+                Tümünü göster ({entries.length})
               </button>
             </div>
           )}

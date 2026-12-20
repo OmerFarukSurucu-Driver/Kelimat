@@ -12,6 +12,7 @@ import {
 import type { WordEntry } from '../types/kelimat';
 import { formatDateHeader, getTodayDateKey } from '../utils/arabic';
 import { CalendarOverview } from './CalendarOverview';
+import { BlobImage } from './MediaWidgets';
 
 interface WordListRowProps {
   entry: WordEntry;
@@ -26,6 +27,8 @@ export const WordListRow = React.memo(function WordListRow({
 }: WordListRowProps) {
   const allTags = entry.typeTags || [];
   const ctxCount = (entry.contexts || []).length;
+  const root = entry.morphology?.root?.trim();
+  const hasPhoto = Boolean(entry.imageBlob || entry.imageUrl);
 
   return (
     <div
@@ -38,40 +41,50 @@ export const WordListRow = React.memo(function WordListRow({
           onSelect(entry.id);
         }
       }}
-      className="group py-3.5 px-2 -mx-2 hover:bg-[var(--bg-surface)] cursor-pointer transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-6 focus:outline-none focus:bg-[var(--bg-surface)]"
+      className="group relative py-4 px-4 sm:px-5 border-l-2 border-l-transparent hover:border-l-[var(--accent)] hover:bg-[var(--bg-app)] cursor-pointer transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-6 focus:outline-none focus:bg-[var(--bg-app)]"
     >
-      {/* Left: Meaning & Tags */}
+      {/* Left: Turkish Meaning, Subtle Tags & Meta */}
       <div className="order-2 sm:order-1 flex-1 min-w-0">
-        <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+        <div className="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug truncate">
           {entry.meaning}
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {allTags.slice(0, 4).map((tag) => (
             <span
               key={tag}
-              className="text-[10px] font-mono-swiss uppercase px-1.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] group-hover:border-[var(--border-strong)] group-hover:text-[var(--text-primary)] transition-colors"
+              className="text-[11px] px-2 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] group-hover:border-[var(--border-strong)] group-hover:text-[var(--text-primary)] transition-colors"
             >
               {tag}
             </span>
           ))}
 
-          <div className="inline-flex items-center gap-2 ml-1 text-[var(--text-secondary)]">
+          {root && (
+            <span
+              dir="rtl"
+              className="font-arabic-ui text-[11px] px-2 py-0.5 bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              title="Arapça kök"
+            >
+              {root}
+            </span>
+          )}
+
+          <div className="inline-flex items-center gap-2 ml-1 text-[var(--text-muted)]">
             {entry.audioBlob && (
               <span title="Ses kaydı var" className="inline-flex">
-                <Volume2 className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={1.5} aria-hidden="true" />
+                <Volume2 className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={1.6} aria-hidden="true" />
               </span>
             )}
-            {entry.imageBlob && (
+            {hasPhoto && (
               <span title="Fotoğraf var" className="inline-flex">
-                <ImageIcon className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={1.5} aria-hidden="true" />
+                <ImageIcon className="w-3.5 h-3.5 text-[var(--accent-text)]" strokeWidth={1.6} aria-hidden="true" />
               </span>
             )}
             {ctxCount > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 font-mono-swiss text-[10px]"
-                title={`${ctxCount} basın bağlamı`}
+                className="inline-flex items-center gap-1 font-mono-swiss text-[11px] text-[var(--accent-text)]"
+                title={`${ctxCount} bağlam örneği`}
               >
-                <FileText className="w-3 h-3" strokeWidth={1.5} aria-hidden="true" />
+                <FileText className="w-3 h-3" strokeWidth={1.75} aria-hidden="true" />
                 {ctxCount}
               </span>
             )}
@@ -79,30 +92,42 @@ export const WordListRow = React.memo(function WordListRow({
         </div>
       </div>
 
-      {/* Right: Vocalized Arabic Word & Quick Edit */}
-      <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-        <span className="font-arabic text-xl sm:text-2xl font-semibold text-[var(--text-primary)]">
-          {entry.word}
-        </span>
-        {onEdit && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit(entry);
-            }}
-            className="h-8 w-8 flex items-center justify-center border border-transparent hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors"
-            title="Kelimeyi düzenle"
-            aria-label={`${entry.word} kaydını düzenle`}
-          >
-            <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        )}
-        <ChevronRight
-          className="w-4 h-4 text-[var(--text-secondary)] group-hover:text-[var(--accent-text)] group-hover:translate-x-0.5 transition-all"
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
+      {/* Right: Classical Editorial Arabic Word, Optional Swiss Thumbnail & Action Controls */}
+      <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-3 shrink-0">
+        <div className="flex items-center gap-3">
+          {hasPhoto && (
+            <BlobImage
+              blob={entry.imageBlob}
+              src={entry.imageUrl}
+              alt={entry.meaning}
+              className="w-11 h-11 object-cover border border-[var(--border-subtle)] group-hover:border-[var(--border-strong)] shrink-0 transition-colors"
+            />
+          )}
+          <span className="font-arabic text-2xl sm:text-[26px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
+            {entry.word}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          {onEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(entry);
+              }}
+              className="h-8 w-8 flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 border border-transparent hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-all"
+              title="Kelimeyi düzenle"
+              aria-label={`${entry.word} kaydını düzenle`}
+            >
+              <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+          <ChevronRight
+            className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-text)] group-hover:translate-x-0.5 transition-all"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </div>
       </div>
     </div>
   );
@@ -118,6 +143,14 @@ interface DailyFlowViewProps {
 
 const PREVIEW_ROW_LIMIT = 3;
 const VIEW_MODE_STORAGE = 'kelimat_daily_view_mode';
+
+function formatTitleCaseMonth(monthUpper: string): string {
+  if (!monthUpper) return '';
+  return (
+    monthUpper.charAt(0).toLocaleUpperCase('tr-TR') +
+    monthUpper.slice(1).toLocaleLowerCase('tr-TR')
+  );
+}
 
 export const DailyFlowView = React.memo(function DailyFlowView({
   groupedByDate,
@@ -184,9 +217,12 @@ export const DailyFlowView = React.memo(function DailyFlowView({
 
   if (groupedByDate.length === 0) {
     return (
-      <div className="border border-[var(--border-subtle)] p-12 text-center bg-[var(--bg-surface)]">
-        <p className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-          EŞLEŞEN KAYIT BULUNAMADI
+      <div className="border border-[var(--border-subtle)] p-14 text-center bg-[var(--bg-elevated)]">
+        <p className="font-display text-base font-semibold text-[var(--text-primary)]">
+          Eşleşen kayıt bulunamadı
+        </p>
+        <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+          Arama terimini değiştirin veya yeni bir kelime kaydı ekleyin.
         </p>
       </div>
     );
@@ -194,29 +230,28 @@ export const DailyFlowView = React.memo(function DailyFlowView({
 
   return (
     <div>
-      {/* Top Swiss Bar: Summary + List/Calendar Mode Switch */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-6 border-b border-[var(--border-subtle)] text-xs">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="font-mono-swiss uppercase tracking-widest text-[var(--text-secondary)]">
-            GÜNLÜK ARŞİV AKIŞI
-          </span>
-          <span className="font-mono-swiss text-[var(--text-primary)] font-semibold">
-            {groupedByDate.length} GÜN • {String(totalCount).padStart(2, '0')} KAYIT
-          </span>
+      {/* Editorial Workspace Header + View Mode Switch */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-8 border-b border-[var(--border-strong)]">
+        <div>
+          <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
+            {viewMode === 'calendar' ? 'Takvim Kuşbakışı' : 'Günlük Arşiv'}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)] font-mono-swiss">
+            {groupedByDate.length} gün / {totalCount} kelime
+          </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
           {viewMode === 'list' && !hasActiveSearch && expandableDays.length > 0 && (
             <button
               type="button"
               onClick={handleToggleAllDays}
-              className="h-8 px-2.5 font-mono-swiss text-[11px] uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              className="h-9 px-3 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             >
-              {allOpen ? 'Tümünü Daralt' : 'Tümünü Genişlet'}
+              {allOpen ? 'Tümünü daralt' : 'Tümünü genişlet'}
             </button>
           )}
 
-          {/* Segmented Switch: Gün Listesi vs Takvim Kuşbakışı */}
           <div
             role="tablist"
             aria-label="Günlük görünüm modu"
@@ -227,23 +262,23 @@ export const DailyFlowView = React.memo(function DailyFlowView({
               role="tab"
               aria-selected={viewMode === 'list'}
               onClick={() => handleChangeViewMode('list')}
-              className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-swiss text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+              className={`h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
                 viewMode === 'list'
-                  ? 'bg-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] text-white font-semibold'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
               }`}
             >
               <List className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-              Gün Listesi
+              Liste
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'calendar'}
               onClick={() => handleChangeViewMode('calendar')}
-              className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-swiss text-[11px] font-semibold uppercase tracking-wider border-l border-[var(--border-strong)] transition-colors ${
+              className={`h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium border-l border-[var(--border-strong)] transition-colors ${
                 viewMode === 'calendar'
-                  ? 'bg-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] text-white font-semibold'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
               }`}
             >
@@ -255,12 +290,9 @@ export const DailyFlowView = React.memo(function DailyFlowView({
       </div>
 
       {viewMode === 'calendar' ? (
-        <CalendarOverview
-          groupedByDate={groupedByDate}
-          renderRow={renderWordRow}
-        />
+        <CalendarOverview groupedByDate={groupedByDate} renderRow={renderWordRow} />
       ) : (
-        <div className="space-y-10">
+        <div className="space-y-12">
           {groupedByDate.map(([dateKey, dayEntries]) => {
             const { dayNum, monthName, dayName } = formatDateHeader(dateKey);
             const isToday = dateKey === todayKey;
@@ -274,57 +306,71 @@ export const DailyFlowView = React.memo(function DailyFlowView({
             return (
               <section
                 key={dateKey}
-                className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 border-t border-[var(--border-strong)] pt-4"
+                className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8"
               >
-                {/* Left Column: Exact Original Swiss Sticky Date */}
+                {/* Left Column: Sculptural Swiss Editorial Date Column */}
                 <div className="md:col-span-3">
-                  <div className="md:sticky md:top-20">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-mono-swiss text-3xl sm:text-4xl font-semibold tracking-tight leading-none">
+                  <div className="md:sticky md:top-24 pt-1 border-t-2 border-[var(--border-strong)]">
+                    <div className="mt-3 flex items-start gap-3">
+                      <span className="font-display text-4xl sm:text-5xl font-bold tracking-[-0.04em] leading-none text-[var(--text-primary)]">
                         {dayNum}
                       </span>
-                      <span className="text-sm font-bold tracking-wider">{monthName}</span>
+                      <div className="pt-0.5">
+                        <div className="font-display text-sm font-semibold text-[var(--text-primary)] leading-tight">
+                          {formatTitleCaseMonth(monthName)}
+                        </div>
+                        <div className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          {dayName}
+                        </div>
+                      </div>
                     </div>
-                    <div className="mt-1.5 font-mono-swiss text-xs text-[var(--text-secondary)] flex items-center gap-2 flex-wrap">
-                      <span>{dayName}</span>
-                      <span>•</span>
-                      <span>{dayEntries.length} kayıt</span>
+
+                    <div className="mt-3 flex items-center gap-2">
+                      <span className="font-mono-swiss text-[11px] text-[var(--text-muted)]">
+                        {dayEntries.length} kayıt
+                      </span>
                       {isToday && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase bg-[var(--signal-red)] text-white leading-none">
-                          BUGÜN
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--signal-red)]">
+                          <span className="w-1.5 h-1.5 bg-[var(--signal-red)]" aria-hidden="true" />
+                          Bugün
                         </span>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Right Column: Max 3 Word Rows + Clean Down-Arrow Expand Trigger */}
+                {/* Right Column: Crisp Gallery Paper Plate — Max 3 Words + Down-Arrow Expand */}
                 <div className="md:col-span-9">
-                  <div className="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
-                    {visibleDayEntries.map((entry) => renderWordRow(entry))}
-                  </div>
+                  <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {visibleDayEntries.map((entry) => renderWordRow(entry))}
+                    </div>
 
-                  {hasMore && !hasActiveSearch && (
-                    <button
-                      type="button"
-                      onClick={() => toggleDay(dateKey)}
-                      aria-expanded={isExpanded}
-                      className="mt-2.5 w-full py-2 px-3 flex items-center justify-between border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-xs font-mono-swiss transition-colors group"
-                    >
-                      <span className="uppercase tracking-wider text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">
-                        {isExpanded
-                          ? `İlk ${PREVIEW_ROW_LIMIT} kayda daralt`
-                          : `+${hiddenCount} kayıt daha göster (Toplam ${dayEntries.length})`}
-                      </span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-[var(--accent-text)] transition-transform duration-150 ${
-                          isExpanded ? 'rotate-180' : ''
-                        }`}
-                        strokeWidth={2}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  )}
+                    {hasMore && !hasActiveSearch && (
+                      <button
+                        type="button"
+                        onClick={() => toggleDay(dateKey)}
+                        aria-expanded={isExpanded}
+                        className="w-full py-2.5 px-4 sm:px-5 border-t border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-surface)] flex items-center justify-between text-xs transition-colors group"
+                      >
+                        <span className="font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]">
+                          {isExpanded
+                            ? `İlk ${PREVIEW_ROW_LIMIT} kayda daralt`
+                            : `${hiddenCount} kayıt daha göster`}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 font-mono-swiss text-[11px] text-[var(--accent-text)] font-medium">
+                          <span>{isExpanded ? 'Daralt' : `Tümü (${dayEntries.length})`}</span>
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-150 ${
+                              isExpanded ? 'rotate-180' : ''
+                            }`}
+                            strokeWidth={2}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </section>
             );

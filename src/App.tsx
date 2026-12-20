@@ -26,7 +26,12 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { DailyFlowView } from './components/DailyFlowView';
 import { BlobImage } from './components/MediaWidgets';
 import { TagsView } from './components/TagsView';
-import { DEFAULT_PRESS_SOURCES, SEED_ENTRIES } from './constants/kelimat';
+import {
+  DEFAULT_PRESS_SOURCES,
+  SAMPLE_NOUN_PHOTOS,
+  SAMPLE_TOP_ILLUSTRATED_ENTRIES,
+  SEED_ENTRIES,
+} from './constants/kelimat';
 import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
 import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
 import { db } from './utils/db';
@@ -86,7 +91,7 @@ export default function App() {
   const [detailEntryId, setDetailEntryId] = useState<string | null>(null);
   const [editingEntry, setEditingEntry] = useState<'new' | WordEntry | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [lightboxBlob, setLightboxBlob] = useState<Blob | null>(null);
+  const [lightboxBlob, setLightboxBlob] = useState<Blob | string | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -95,8 +100,8 @@ export default function App() {
   // Sync Native StatusBar theme with Light/Dark mode on Android/iOS
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Dark }).catch(() => {});
-    StatusBar.setBackgroundColor({ color: darkMode ? '#0B0B0D' : '#0033FF' }).catch(() => {});
+    StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Light }).catch(() => {});
+    StatusBar.setBackgroundColor({ color: darkMode ? '#0D0E12' : '#FAF9F5' }).catch(() => {});
   }, [darkMode]);
 
   // Capture PWA Install Prompt on Chrome/Android/Desktop
@@ -234,6 +239,41 @@ export default function App() {
             all = distributed;
             await db.setMeta('schedule_5weeks_v1', true);
             showToast(`${distributed.length} kayıt 5 haftalık (35 gün) günlük akışa dağıtıldı.`);
+          }
+
+          // One-time sample open-source Wikimedia photos for 5 concrete nouns
+          const samplePhotosApplied = await db.getMeta<boolean>('sample_noun_photos_v1');
+          if (!samplePhotosApplied && all.length > 0) {
+            let changedCount = 0;
+            const withPhotos = all.map((entry) => {
+              const sample = SAMPLE_NOUN_PHOTOS[entry.id];
+              if (sample && !entry.imageBlob && !entry.imageUrl) {
+                changedCount++;
+                return {
+                  ...entry,
+                  imageUrl: sample.imageUrl,
+                  imageCredit: sample.imageCredit,
+                };
+              }
+              return entry;
+            });
+            if (changedCount > 0) {
+              await db.putEntriesBatch(withPhotos);
+              all = withPhotos;
+            }
+            await db.setMeta('sample_noun_photos_v1', true);
+          }
+
+          // One-time showcase illustrated noun cards on the top 3 recent days
+          const topSamplesApplied = await db.getMeta<boolean>('sample_top_nouns_v1');
+          if (!topSamplesApplied) {
+            const existingIds = new Set(all.map((e) => e.id));
+            const toAdd = SAMPLE_TOP_ILLUSTRATED_ENTRIES.filter((e) => !existingIds.has(e.id));
+            if (toAdd.length > 0) {
+              await db.putEntriesBatch(toAdd);
+              all = [...toAdd, ...all];
+            }
+            await db.setMeta('sample_top_nouns_v1', true);
           }
 
           setEntries([...all].sort((a, b) => b.createdAt - a.createdAt));
@@ -432,74 +472,91 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white">
-      {/* TOP BAR (STRICT SWISS ARCHITECTURAL HEADER) */}
-      <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-app)] border-b-2 border-[var(--border-strong)]">
+      {/* TOP BAR (ZURICH GALLERY SWISS MASTHEAD) */}
+      <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
         <div className="h-[3px] w-full flex">
-          <div className="w-2/3 bg-[var(--accent)]" />
-          <div className="w-1/3 bg-[var(--signal-red)]" />
+          <div className="w-[84%] bg-[var(--accent)]" />
+          <div className="w-[16%] bg-[var(--signal-red)]" />
         </div>
 
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-6 shrink-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6">
+          <div className="flex items-center gap-7 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('daily')}
-              className="flex items-center gap-2.5 text-left group min-h-[44px]"
+              className="flex items-center gap-3 text-left group min-h-[44px]"
               aria-label="Kelimat Ana Sayfa"
             >
-              <span className="inline-flex items-stretch h-6 border border-[var(--border-strong)]">
-                <span className="w-2.5 bg-[var(--accent)]" />
-                <span className="w-1.5 bg-[var(--signal-red)]" />
+              <span className="inline-flex items-stretch h-7 shrink-0">
+                <span className="w-[6px] bg-[var(--accent)]" />
+                <span className="w-[3px] bg-[var(--signal-red)]" />
               </span>
-              <span className="font-bold tracking-[-0.03em] text-base sm:text-lg text-[var(--text-primary)] uppercase">
-                KELİMAT
-              </span>
-              <span className="hidden lg:inline font-mono-swiss text-[10px] px-1.5 py-0.5 border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                AR/TR
+              <span className="flex items-baseline gap-2">
+                <span className="font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]">
+                  KELİMAT
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="hidden sm:inline font-arabic text-base text-[var(--text-muted)] group-hover:text-[var(--accent-text)] transition-colors leading-none"
+                >
+                  كلمات
+                </span>
               </span>
             </button>
 
-            <nav className="hidden md:flex items-center h-14 border-l border-[var(--border-subtle)]">
+            <nav className="hidden md:flex items-center h-16 gap-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('daily')}
-                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-1.5 ${
+                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
                   activeTab === 'daily'
-                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
                     : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <Calendar
+                  className={`w-3.5 h-3.5 ${activeTab === 'daily' ? 'text-[var(--accent-text)]' : ''}`}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
                 Günlük Akış
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('tags')}
-                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-1.5 ${
+                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
                   activeTab === 'tags'
-                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
                     : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Tag className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <Tag
+                  className={`w-3.5 h-3.5 ${activeTab === 'tags' ? 'text-[var(--accent-text)]' : ''}`}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
                 Etiketler
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('anki')}
-                className={`h-full px-4 text-xs font-semibold uppercase tracking-wider border-r border-[var(--border-subtle)] border-b-[3px] transition-colors flex items-center gap-2 ${
+                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
                   activeTab === 'anki'
-                    ? 'border-b-[var(--accent)] text-[var(--accent-text)] bg-[var(--bg-surface)]'
+                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
                     : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <Layers
+                  className={`w-3.5 h-3.5 ${activeTab === 'anki' ? 'text-[var(--accent-text)]' : ''}`}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
                 Tekrar
                 <span
-                  className={`font-mono-swiss text-[11px] px-1.5 py-0.5 font-semibold ${
+                  className={`font-mono-swiss text-[11px] px-1.5 py-0.5 leading-none font-semibold ${
                     dueStats.totalDue > 0
                       ? 'bg-[var(--signal-red)] text-white'
-                      : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                   }`}
                 >
                   {dueStats.totalDue}
@@ -508,20 +565,20 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-1 md:flex-initial justify-end">
+          <div className="flex items-center gap-2 flex-1 md:flex-initial justify-end">
             {activeTab !== 'anki' && (
-              <div className="relative flex-1 max-w-xs">
+              <div className="relative flex-1 max-w-[260px]">
                 <Search
-                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  strokeWidth={1.75}
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.85}
                   aria-hidden="true"
                 />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Arapça / Türkçe ara..."
-                  className="w-full pl-8 pr-7 h-10 text-xs bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-app)] focus:outline-none transition-colors"
+                  placeholder="Arapça veya Türkçe ara..."
+                  className="w-full pl-9 pr-8 h-9 text-[13px] bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                 />
                 {searchQuery && (
                   <button
@@ -539,7 +596,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setEditingEntry('new')}
-              className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-3 sm:px-3.5 h-10 min-w-[40px] text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-3.5 h-9 min-w-[38px] text-[13px] font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
               aria-label="Yeni Kelime Ekle"
             >
               <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
@@ -550,7 +607,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleInstallPWA}
-                className="h-10 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-[11px] font-mono-swiss font-semibold uppercase tracking-wider flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                className="h-9 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
                 title="Kelimat uygulamasını cihazınıza kurun"
               >
                 <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
@@ -558,35 +615,37 @@ export default function App() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="h-10 w-10 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] bg-[var(--bg-app)] flex items-center justify-center transition-colors shrink-0"
-              title={darkMode ? 'Aydınlık Tema' : 'Karanlık Tema'}
-              aria-label={darkMode ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
-            >
-              {darkMode ? (
-                <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Moon className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
+            <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] bg-[var(--bg-app)] shrink-0">
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                title={darkMode ? 'Aydınlık Tema' : 'Karanlık Tema'}
+                aria-label={darkMode ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
+              >
+                {darkMode ? (
+                  <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="h-10 w-10 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] bg-[var(--bg-app)] flex items-center justify-center transition-colors shrink-0"
-              title="YZ / Yedekleme / Kaynaklar"
-              aria-label="YZ, Yedekleme ve Basın Kaynakları"
-            >
-              <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                title="YZ / Yedekleme / Kaynaklar"
+                aria-label="YZ, Yedekleme ve Basın Kaynakları"
+              >
+                <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-12 pt-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-16 pt-8">
         {loading ? (
           <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
             VERİTABANI YÜKLENİYOR...
@@ -630,46 +689,46 @@ export default function App() {
       {/* MOBILE BOTTOM NAVIGATION */}
       <nav
         aria-label="Alt navigasyon"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-app)] border-t-2 border-[var(--border-strong)] grid grid-cols-3 divide-x divide-[var(--border-subtle)] pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-3 pb-safe"
       >
         <button
           type="button"
           onClick={() => setActiveTab('daily')}
           aria-current={activeTab === 'daily' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'daily'
-              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <Calendar className="w-4 h-4" strokeWidth={activeTab === 'daily' ? 2.2 : 1.75} aria-hidden="true" />
+          <Calendar className="w-4 h-4" strokeWidth={activeTab === 'daily' ? 2.1 : 1.75} aria-hidden="true" />
           Günlük
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('tags')}
           aria-current={activeTab === 'tags' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'tags'
-              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.2 : 1.75} aria-hidden="true" />
+          <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.1 : 1.75} aria-hidden="true" />
           Etiketler
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('anki')}
           aria-current={activeTab === 'anki' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[54px] text-[10px] font-semibold uppercase tracking-wider border-t-[3px] transition-colors ${
+          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'anki'
-              ? 'border-t-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+              ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
           <div className="flex items-center gap-1.5">
-            <Layers className="w-4 h-4" strokeWidth={activeTab === 'anki' ? 2.2 : 1.75} aria-hidden="true" />
+            <Layers className="w-4 h-4" strokeWidth={activeTab === 'anki' ? 2.1 : 1.75} aria-hidden="true" />
             {dueStats.totalDue > 0 && (
               <span className="font-mono-swiss text-[10px] leading-none px-1.5 py-0.5 bg-[var(--signal-red)] text-white font-semibold">
                 {dueStats.totalDue}
@@ -735,7 +794,8 @@ export default function App() {
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
           <BlobImage
-            blob={lightboxBlob}
+            blob={lightboxBlob instanceof Blob ? lightboxBlob : undefined}
+            src={typeof lightboxBlob === 'string' ? lightboxBlob : undefined}
             className="max-w-full max-h-[90vh] object-contain border border-white"
           />
         </div>

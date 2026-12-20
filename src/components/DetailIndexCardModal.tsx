@@ -32,7 +32,7 @@ interface DetailIndexCardModalProps {
   onEdit: () => void;
   onDelete: () => void;
   onUpdateEntry: (entry: WordEntry) => Promise<void>;
-  onOpenLightbox: (blob: Blob) => void;
+  onOpenLightbox: (media: Blob | string) => void;
   showToast: (msg: string) => void;
 }
 
@@ -216,18 +216,24 @@ export default function DetailIndexCardModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 bg-black/65 flex items-end md:items-center justify-center md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-40 bg-black/55 flex items-end md:items-center justify-center md:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="bg-[var(--bg-elevated)] border-t md:border border-[var(--border-strong)] w-full md:max-w-3xl max-h-[94vh] md:max-h-[90vh] flex flex-col overflow-hidden"
       >
-        {/* CELL 1: HEADER CELL */}
-        <div className="p-5 sm:p-6 border-b border-[var(--border-strong)] bg-[var(--bg-elevated)] flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-secondary)]">
+        {/* Top Swiss Structural Bar */}
+        <div className="h-[3px] w-full flex shrink-0">
+          <div className="w-[84%] bg-[var(--accent)]" />
+          <div className="w-[16%] bg-[var(--signal-red)]" />
+        </div>
+
+        {/* CELL 1: MONUMENTAL LEXICON HEADER PLATE */}
+        <div className="px-5 sm:px-7 py-5 border-b border-[var(--border-strong)] bg-[var(--bg-elevated)] flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-muted)]">
               <span>{entry.dateKey}</span>
-              <span>•</span>
+              <span>/</span>
               <span>SRS: {(entry.srs?.status || 'new').toUpperCase()}</span>
             </div>
 
@@ -236,7 +242,7 @@ export default function DetailIndexCardModal({
                 type="button"
                 onClick={() => handleAutoEnrichDetail(false)}
                 disabled={aiBusy}
-                className="px-2.5 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-[11px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors"
+                className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                 title="Mazi, kök, harf-i cer ve güncel basından örnek çek"
               >
                 {aiBusy ? (
@@ -244,12 +250,12 @@ export default function DetailIndexCardModal({
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden sm:inline">YZ Etiketle & Çek</span>
+                <span className="hidden sm:inline">YZ ile Analiz Et</span>
               </button>
               <button
                 type="button"
                 onClick={onEdit}
-                className="px-2.5 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] text-[var(--text-primary)] text-[11px] font-mono-swiss uppercase tracking-wider transition-colors"
+                className="px-3 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium transition-colors"
                 title="Kaydı düzenle"
                 aria-label="Kaydı düzenle"
               >
@@ -259,47 +265,47 @@ export default function DetailIndexCardModal({
               <button
                 type="button"
                 onClick={onDelete}
-                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--signal-red)] hover:text-[var(--signal-red)] text-[var(--text-primary)] transition-colors"
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--signal-red)] hover:text-[var(--signal-red)] text-[var(--text-secondary)] transition-colors"
                 title="Sil"
                 aria-label="Kaydı sil"
               >
-                <Trash2 className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <Trash2 className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 w-8 flex items-center justify-center border border-[var(--border-strong)] bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ml-1 transition-opacity"
+                className="h-8 w-8 flex items-center justify-center bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ml-1 transition-opacity"
                 title="Kapat (Esc)"
                 aria-label="Kartı kapat"
               >
-                <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               {entry.audioBlob && <AudioPlayer blob={entry.audioBlob} />}
               {allTags.map((tag) => (
                 <span
                   key={tag}
-                  className="text-[11px] font-mono-swiss uppercase px-2 py-0.5 border border-[var(--border-strong)] text-[var(--text-primary)]"
+                  className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] font-medium"
                 >
                   {tag}
                 </span>
               ))}
             </div>
-            <h2 className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)] ml-auto">
+            <h2 className="font-arabic text-4xl sm:text-[44px] font-bold text-[var(--text-primary)] ml-auto leading-[1.6]">
               {entry.word}
             </h2>
           </div>
 
           {aiInfo && (
             <div
-              className={`p-2.5 border-l-[3px] text-xs text-[var(--text-primary)] ${
+              className={`p-3 border-l-[3px] text-xs text-[var(--text-primary)] ${
                 aiIsWarning
                   ? 'border-[var(--signal-red)] bg-[var(--signal-red-soft)]'
-                  : 'border-[var(--accent)] bg-[var(--bg-surface)]'
+                  : 'border-[var(--accent)] bg-[var(--bg-app)]'
               }`}
             >
               {aiInfo}
@@ -464,16 +470,33 @@ export default function DetailIndexCardModal({
                 )}
               </div>
 
-              {entry.imageBlob && (
-                <div className="pt-2 border-t border-[var(--border-subtle)]">
-                  <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                    EKLİ FOTOĞRAF (BÜYÜTMEK İÇİN TIKLA)
+              {(entry.imageBlob || entry.imageUrl) && (
+                <div className="pt-3 border-t border-[var(--border-subtle)]">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Görsel referans
+                    </span>
+                    <span className="font-mono-swiss text-[10px] text-[var(--text-muted)]">
+                      Büyütmek için tıklayın
+                    </span>
                   </div>
-                  <BlobImage
-                    blob={entry.imageBlob}
-                    onClick={() => onOpenLightbox(entry.imageBlob!)}
-                    className="w-full h-36 object-cover border border-[var(--border-strong)] cursor-zoom-in"
-                  />
+                  <figure className="border border-[var(--border-strong)] bg-[var(--bg-elevated)] overflow-hidden group">
+                    <div className="relative overflow-hidden bg-[var(--bg-surface)]">
+                      <BlobImage
+                        blob={entry.imageBlob}
+                        src={entry.imageUrl}
+                        alt={entry.meaning}
+                        onClick={() => onOpenLightbox((entry.imageBlob || entry.imageUrl)!)}
+                        className="w-full h-48 object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.02]"
+                      />
+                    </div>
+                    <figcaption className="px-3 py-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 font-mono-swiss text-[10px] text-[var(--text-muted)]">
+                      <span className="truncate">
+                        {entry.imageBlob ? 'Kişisel Fotoğraf' : entry.imageCredit || 'Açık Lisanslı Görsel'}
+                      </span>
+                      <span className="text-[var(--accent-text)] shrink-0">FIG.</span>
+                    </figcaption>
+                  </figure>
                 </div>
               )}
             </div>

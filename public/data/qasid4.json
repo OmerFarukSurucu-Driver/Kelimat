@@ -997,7 +997,9 @@
         "easeFactor": 2.5,
         "reps": 0,
         "lapses": 0
-      }
+      },
+      "imageUrl": "/images/samples/hirfa.jpg",
+      "imageCredit": "Wikimedia Commons · CC0 Kamu Malı"
     },
     {
       "id": "qasid4-031",
@@ -1763,7 +1765,9 @@
         "easeFactor": 2.5,
         "reps": 0,
         "lapses": 0
-      }
+      },
+      "imageUrl": "/images/samples/rai.jpg",
+      "imageCredit": "Wikimedia Commons · CC BY-SA"
     },
     {
       "id": "qasid4-054",
@@ -3260,7 +3264,9 @@
         "easeFactor": 2.5,
         "reps": 0,
         "lapses": 0
-      }
+      },
+      "imageUrl": "/images/samples/inaa.jpg",
+      "imageCredit": "Wikimedia Commons · CC BY-SA 3.0"
     },
     {
       "id": "qasid4-099",
@@ -3824,7 +3830,9 @@
         "easeFactor": 2.5,
         "reps": 0,
         "lapses": 0
-      }
+      },
+      "imageUrl": "/images/samples/tabaq.jpg",
+      "imageCredit": "Wikimedia Commons · CC BY-SA (Petra)"
     },
     {
       "id": "qasid4-116",
@@ -3957,7 +3965,9 @@
         "easeFactor": 2.5,
         "reps": 0,
         "lapses": 0
-      }
+      },
+      "imageUrl": "/images/samples/mukhallal.jpg",
+      "imageCredit": "Wikimedia Commons · CC BY-SA (Beyoğlu)"
     },
     {
       "id": "qasid4-120",

@@ -185,6 +185,11 @@ export function normalizeImportedEntry(raw: Record<string, any>, index = 0): Wor
     antonyms: Array.isArray(raw.antonyms) ? raw.antonyms.map(String).filter(Boolean) : [],
     audioBlob: raw.audioBlob instanceof Blob ? raw.audioBlob : undefined,
     imageBlob: raw.imageBlob instanceof Blob ? raw.imageBlob : undefined,
+    imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl.trim() : undefined,
+    imageCredit:
+      typeof raw.imageCredit === 'string' && raw.imageCredit.trim()
+        ? raw.imageCredit.trim()
+        : undefined,
     youtubeClips: Array.isArray(raw.youtubeClips) ? raw.youtubeClips : [],
     contexts,
     srs,
