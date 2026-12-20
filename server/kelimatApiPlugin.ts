@@ -1,6 +1,12 @@
 import type { Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  buildStrictPressQueries,
+  buildUnifiedLexiconPrompt,
+  classifyArabicEntry,
+  verifySentenceForEntry,
+} from '../src/utils/lexiconEngine';
 
 const DAILY_AI_WORD_LIMIT = 100;
 const QUOTA_FILE_PATH = path.resolve(process.cwd(), '.kelimat-quota.json');
@@ -771,7 +777,12 @@ interface PressResult {
   fromBody?: boolean;
 }
 
-function extractBestBodySentenceFromHtml(html: string, word: string, forms = ''): string | null {
+function extractBestBodySentenceFromHtml(
+  html: string,
+  word: string,
+  forms = '',
+  typeTags: string[] = []
+): string | null {
   const cleanedHtml = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -792,7 +803,7 @@ function extractBestBodySentenceFromHtml(html: string, word: string, forms = '')
   }
 
   for (const para of paragraphs) {
-    if (!sentenceContainsTargetWord(para, word, forms)) continue;
+    if (!verifySentenceForEntry(para, word, forms, typeTags)) continue;
 
     const rawSentences = para
       .split(/(?<=[.؟!])\s+/)
@@ -800,7 +811,7 @@ function extractBestBodySentenceFromHtml(html: string, word: string, forms = '')
       .filter((s) => s.length >= 25);
 
     for (const sent of rawSentences) {
-      if (sent.length <= 290 && sentenceContainsTargetWord(sent, word, forms)) {
+      if (sent.length <= 290 && verifySentenceForEntry(sent, word, forms, typeTags)) {
         return sent;
       }
     }
@@ -809,12 +820,12 @@ function extractBestBodySentenceFromHtml(html: string, word: string, forms = '')
       return para;
     }
     const clauses = para.split(/(?<=،)\s+/);
-    const hitIdx = clauses.findIndex((cl) => sentenceContainsTargetWord(cl, word, forms));
+    const hitIdx = clauses.findIndex((cl) => verifySentenceForEntry(cl, word, forms, typeTags));
     if (hitIdx !== -1) {
       const start = Math.max(0, hitIdx - 1);
       let slice = clauses.slice(start, Math.min(clauses.length, hitIdx + 3)).join(' ').trim();
       if (slice.length > 280) slice = slice.slice(0, 277).trim() + '...';
-      if (sentenceContainsTargetWord(slice, word, forms)) {
+      if (verifySentenceForEntry(slice, word, forms, typeTags)) {
         return slice;
       }
     }
@@ -892,7 +903,8 @@ async function searchBingArabicNews(query: string): Promise<CandidateArticle[]> 
 async function fetchSingleArticleBodySentence(
   article: CandidateArticle,
   word: string,
-  forms: string
+  forms: string,
+  typeTags: string[] = []
 ): Promise<PressResult | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
@@ -910,7 +922,7 @@ async function fetchSingleArticleBodySentence(
       const contentType = resp.headers.get('content-type') || '';
       if (contentType.includes('text/html')) {
         const html = await resp.text();
-        const bodySentence = extractBestBodySentenceFromHtml(html, word, forms);
+        const bodySentence = extractBestBodySentenceFromHtml(html, word, forms, typeTags);
         if (bodySentence) {
           return {
             sentence: bodySentence,
@@ -930,7 +942,7 @@ async function fetchSingleArticleBodySentence(
     clearTimeout(timeout);
   }
 
-  if (article.desc && sentenceContainsTargetWord(article.desc, word, forms)) {
+  if (article.desc && verifySentenceForEntry(article.desc, word, forms, typeTags)) {
     return {
       sentence: article.desc,
       source: article.source,
@@ -942,7 +954,7 @@ async function fetchSingleArticleBodySentence(
     };
   }
 
-  if (article.title && sentenceContainsTargetWord(article.title, word, forms)) {
+  if (article.title && verifySentenceForEntry(article.title, word, forms, typeTags)) {
     return {
       sentence: article.title,
       source: article.source,
@@ -960,19 +972,20 @@ async function fetchSingleArticleBodySentence(
 async function fetchLiveArabicPressBodyContexts(
   word: string,
   preferredDomains: string[],
-  forms = ''
+  forms = '',
+  typeTags: string[] = []
 ): Promise<PressResult[]> {
-  const { queryTerms } = buildArabicMatchVariants(word, forms);
-  if (queryTerms.length === 0) return [];
+  const { queries } = buildStrictPressQueries(word, forms, typeTags);
+  if (queries.length === 0) return [];
 
   const cleanDomains = preferredDomains
     .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
     .slice(0, 6);
 
   const siteFilter = cleanDomains.map((d) => `site:${d}`).join(' OR ');
-  const termExpr = queryTerms
+  const termExpr = queries
     .slice(0, 3)
-    .map((t) => `"${t}"`)
+    .map((q) => (q.startsWith('"') ? q : `"${q}"`))
     .join(' OR ');
 
   let candidates = await searchBingArabicNews(
@@ -992,7 +1005,7 @@ async function fetchLiveArabicPressBodyContexts(
 
   const batch = candidates.slice(0, 6);
   const settled = await Promise.all(
-    batch.map((art) => fetchSingleArticleBodySentence(art, word, forms))
+    batch.map((art) => fetchSingleArticleBodySentence(art, word, forms, typeTags))
   );
 
   const verified: PressResult[] = [];
@@ -1139,18 +1152,6 @@ async function discoverLiveFlashModels(apiKey: string, preferred?: string): Prom
   return baseChain;
 }
 
-function detectContextStyle(word: string, typeTags: string[] = []): 'dua' | 'mesel' | 'tabir' | 'press' {
-  const lowerTags = typeTags.map((t) => t.toLocaleLowerCase('tr-TR'));
-  if (lowerTags.some((t) => t.includes('dua') || t.includes('nezaket'))) return 'dua';
-  const norm = stripHarakat(word);
-  if (/(بارك الله|جزاك الله|عافاك|رحم الله|احسن الله|عظم الله|تقبل الله|شفاك|شفاه|سلمت يداك|يعطيك العافيه|يسلمو)/.test(norm)) {
-    return 'dua';
-  }
-  if (lowerTags.includes('mesel')) return 'mesel';
-  if (lowerTags.includes('tabir') || lowerTags.includes('kalıp')) return 'tabir';
-  return 'press';
-}
-
 async function callGeminiEnrich(params: {
   apiKey: string;
   model?: string;
@@ -1162,98 +1163,24 @@ async function callGeminiEnrich(params: {
   onlyContexts?: boolean;
   preFetchedContexts: PressResult[];
 }) {
-  const { apiKey, model, word, meaning, forms, typeTags: inputTypeTags = [], domains, onlyContexts, preFetchedContexts } = params;
-  const contextStyle = detectContextStyle(word, inputTypeTags);
-  const needSearchGrounding = contextStyle === 'press' && preFetchedContexts.length < 2;
-  const preferredList = domains
+  const { apiKey, model, word, meaning, forms, typeTags: inputTypeTags = [], domains, preFetchedContexts } = params;
+  const classification = classifyArabicEntry(word, inputTypeTags);
+  const entryKind = classification.kind;
+  const needSearchGrounding = entryKind !== 'dua' && preFetchedContexts.length < 2;
+  const preferredDomains = domains
     .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
-    .slice(0, 8)
-    .join(', ');
+    .slice(0, 8);
 
-  const preFetchedBlock =
-    preFetchedContexts.length > 0
-      ? `\nCanlı Arap gazetelerinin gövde metinlerinden az önce çekilen GERÇEK cümleler:\n${preFetchedContexts
-          .map(
-            (c, i) =>
-              `${i + 1}. [${c.source} | ${c.date}] "${c.sentence}" (URL: ${c.url})`
-          )
-          .join('\n')}\n`
-      : '';
-
-  let contextInstruction = '';
-  if (contextStyle === 'dua') {
-    contextInstruction = `Bu bir DUA / NEZAKET ifadesidir; haber/gazete metni ARAMA. Bunun yerine günlük Fusha konuşmada veya hikâye/hitabet metinlerinde bu ifadenin hangi durumda kullanıldığını ve karşı tarafın verdiği doğal Arapça cevabı da içeren 2 adet KISA (en fazla 1-2 kısa cümle, max ~25 kelime), harekeli Fusha DİYALOG örneği yaz! "source" alanına "Fusha Diyalog (YZ)" (veya bilinen bir hitabet/edebiyat eseri ise kitap/eser adını), "url" alanına "" yaz; "note" alanına hangi sosyal durumda söylendiğini ve cevabın Türkçesini belirt.`;
-  } else if (contextStyle === 'mesel') {
-    contextInstruction =
-      preFetchedContexts.length >= 2
-        ? `Yukarıdaki gerçek basın/köşe yazısı cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`
-        : `Bu bir MESEL (atasözü / kıssa-i mesel) ifadesidir. Güncel medyada yoksa Arap edebiyatı kitapları, hikâye kitapları, klasik/modern hitabet metinleri veya köşe yazılarından KISA (1-2 kısa cümle, uzun paragraf OLMAYACAK, max ~30 kelime) 2 adet bağlam örneği ver. "source" alanında kitabın/alanın türünü ve varsa eser/yazar adını açıkça belirt (örn: "Edebiyat Kitabı — ...", "Hikâye / Hitabet Metni", veya kurgulanmışsa "Fusha Kullanım (YZ)"), "url" alanına doğrulanan link yoksa "" yaz; "note" alanında hangi bağlamda (edebi anlatım, hitabet, hikâye vb.) kullanıldığını kısaca açıkla.`;
-  } else if (contextStyle === 'tabir') {
-    contextInstruction =
-      preFetchedContexts.length >= 2
-        ? `Yukarıdaki gerçek gazete cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`
-        : `Bu bir TABİR / KALIP ifadesidir. Yukarıda gazete örneği varsa koru; medyada yeterli örnek yoksa edebiyat kitapları, hikâye-hitabet metinleri, iktisat kitapları, hukuk kitapları veya düşünce eserlerinden KISA (1-2 kısa cümle, max ~30 kelime — uzun paragraf YASAK) örneklerle toplamı 2-3 örneğe tamamla. Her örneğin "source" alanında hangi kitap/metin türünden geldiğini açıkça belirt (örn: "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı", veya kurgulanmışsa "Fusha Kullanım (YZ)"), "note" alanında o disiplindeki bağlamını Türkçe belirt; uydurma URL yazma ("url": "").`;
-  } else {
-    contextInstruction = needSearchGrounding
-      ? `Önce Google Arama ile "${word}" (ve çekimlerinin) güncel Arapça gazete/dergi makale gövdelerinde BİZZAT geçtiği 2-3 gerçek, KISA (1-2 cümle) tam cümle bul. Güncel medyada yeterli örnek bulunamazsa, kelimenin doğasına uygun olarak Arapça EDEBİYAT kitapları, HİKÂYE / HİTABET kitapları, İKTİSAT kitapları, HUKUK kitapları veya akademik eserlerden KISA (en fazla 1-2 kısa cümle, max ~30 kelime — kesinlikle uzun paragraf değil!) bağlam örnekleri ekle. Kitap/eser örneklerinde "source" alanında kitap türünü/eserini açıkça belirt (örn: "Edebiyat Kitabı", "Hukuk Kitabı", "İktisat Kitabı", "Hikâye / Hitabet Metni" veya "Fusha Kullanım (YZ)"), "note" alanında bağlamını Türkçe açıkla; asla uydurma gazete adı veya uydurma URL yazma ("url": "").`
-      : `Yukarıdaki gerçek gazete gövde cümlelerini AYNEN koru, her biri için Türkçe kullanım notu yaz.`;
-  }
-
-  const prompt = `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını (Fusha / Modern Standard Arabic) araştırmacısısın.
-Kullanıcının girdiği Arapça kelime/ifade: "${word}"
-${meaning ? `Kullanıcının bildiği/yazdığı Türkçe anlam: "${meaning}"` : ''}
-${forms ? `Bilinen çekimler: "${forms}"` : ''}
-Tercih edilen güncel Arap basını / dergi kaynakları: ${preferredList || 'aljazeera.net, aawsat.com, alaraby.co.uk, bbc.com/arabic, aldohamagazine.com, almajalla.com'}
-${preFetchedBlock}
-KESİN SÖZLÜKBİLİM KURALLARI:
-1. MAZİ ESASLI NORMALİZASYON ("canonicalWord"):
-   - Kullanıcı fiilin hangi çekimini girerse girsin (mazi, muzari, emir veya masdar — örn: "يُدْلِي", "إِدْلَاء", "أَدْلِ", "اسْتِهْدَاف", "مُنَاقَشَة", "تَفَادِي"), kelimenin **3. tekil eril MAZİ** halini harekeli olarak esas al ve "canonicalWord" alanına yaz!
-   - Eğer fiil yalnızca tek bir sabit harf-i cer ile kullanılıyorsa onu sonuna ekle (örn: "أَدْلَى بِـ", "تَطَرَّقَ إِلَى", "أَقْدَمَ عَلَى"). Birden fazla zıt/farklı anlamlı harf-i cer alıyorsa (örn: "رَغِبَ" -> في / عن) ana kelimeyi yalın mazi ("رَغِبَ") bırak.
-   - Eğer girdi fiil/masdar değil de bağımsız bir isim, sıfat, tabir veya atasözü ise (örn: "جَدْوَى", "عَلَى طَرَفِ لِسَانِي"), onun harekeli sözlük halini "canonicalWord" yap.
-2. KÖK & TAM ÇEKİM:
-   - "morphology.root": Kelimenin 3 veya 4 harfli Arapça kökünü boşluklu olarak mutlaka çıkar (örn: "د ل و", "ه د ف", "ط ر ق").
-   - "morphology.forms": Fiiller için "الماضي / المضارع / الأمر / المصدر" şeklinde tam çekimi yaz (örn: "أَدْلَى / يُدْلِي / أَدْلِ / إِدْلَاء"). İsimler için tekil ve çoğulu yaz.
-3. HARF-İ CER & HARF-İ CER ANLAMLARI ("prepositionUsages"):
-   - Kelime hangi harf-i cerlerle kullanılıyorsa HER BİRİNİ ayrı nesne olarak "prepositionUsages" dizisinde ver ve O harf-i cer ile kullanıldığında kazandığı Türkçe anlamı netçe yaz!
-   - Örnek: "رَغِبَ" için: [{"preposition":"في","meaning":"İstemek, arzulamak"}, {"preposition":"عن","meaning":"Yüz çevirmek, istememek"}].
-   - Doğrudan geçişli (harf-i cersiz) ise "preposition": "" ve "prepositionUsages": [] döndür.
-4. SIKI ETİKETLEME (ZORLAMA YASAK):
-   - "typeTags" yalnızca şu listeden KESİN olarak uyanları içersin: ${TYPE_TAGS.join(', ')}
-   - "domainTags" yalnızca şu listeden KESİN olarak uyanları içersin: ${DOMAIN_TAGS.join(', ')}
-   - Kelime bu etiketlerden hiçbirine net ve kesin biçimde uymuyorsa İLGİLİ DİZİYİ BOŞ [] BIRAK! Asla tahmini veya zorlama etiket koyma!
-5. BAĞLAM ÖRNEKLERİ:
-   - ${contextInstruction}
-   - "contexts" dizisindeki HER "sentence" metninin içinde hedef kelimenin/ifadenin kendisi veya Arapça çekimli hali BİZZAT geçmek ZORUNDADIR.
-
-Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
-{
-  "canonicalWord": "Harekeli MAZİ esaslı ana kelime (veya isim/tabir sözlük hali)",
-  "vocalizedWord": "canonicalWord ile aynı",
-  "meaning": "Özlü Türkçe anlamlar (virgülle ayrılmış)",
-  "nuance": "1-2 cümlelik Türkçe kullanım ve eşdizim nüansı",
-  "typeTags": [],
-  "domainTags": [],
-  "morphology": {
-    "root": "د ل و",
-    "forms": "أَدْلَى / يُدْلِي / أَدْلِ / إِدْلَاء",
-    "preposition": "بـ"
-  },
-  "prepositionUsages": [
-    { "preposition": "بـ", "meaning": "Bu harf-i cer ile kazandığı Türkçe anlam" }
-  ],
-  "synonyms": ["Harekeli Arapça eş anlamlılar"],
-  "antonyms": ["Harekeli Arapça zıt anlamlılar"],
-  "contexts": [
-    {
-      "sentence": "Hedef kelimeyi BİZZAT içeren gerçek Arapça tam gazete/dergi gövde cümlesi",
-      "source": "Gazete/Dergi adı",
-      "category": "Şu listeden biri: ${DOMAIN_TAGS.join(', ')}",
-      "date": "GG.AA.YYYY",
-      "url": "Haberin gerçek URL'si",
-      "note": "Bu cümledeki kullanıma dair kısa Türkçe not"
-    }
-  ]
-}`;
+  const prompt = buildUnifiedLexiconPrompt({
+    word,
+    meaning,
+    forms: entryKind === 'single' ? forms : '',
+    classification,
+    preferredDomains,
+    preFetchedContexts,
+    allowedTypeTags: TYPE_TAGS,
+    allowWebSearch: needSearchGrounding,
+  });
 
   const modelsToTry = await discoverLiveFlashModels(apiKey, model);
   const providersToTry = getProviderOrderForKey(apiKey);
@@ -1421,37 +1348,43 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
     .map((ch) => ch.web?.uri)
     .filter((u): u is string => Boolean(u && u.startsWith('http')));
 
-  const canonicalWord =
+  let canonicalWord =
     typeof parsed.canonicalWord === 'string' && parsed.canonicalWord.trim()
       ? parsed.canonicalWord.trim()
       : typeof parsed.vocalizedWord === 'string'
       ? parsed.vocalizedWord.trim()
       : '';
 
-  const resolvedForms = [forms, word, canonicalWord, String((parsed.morphology as any)?.forms || '')]
-    .filter(Boolean)
-    .join(' / ');
+  // NEVER allow Gemini to collapse a multi-word Mesel / Kalıp / Tabir / Dua down to a single bare verb!
+  if (classification.isMultiWord && canonicalWord.split(/\s+/).filter(Boolean).length < 2) {
+    canonicalWord = word;
+  }
 
-  const isRelaxedStyle = contextStyle === 'dua' || contextStyle === 'mesel' || contextStyle === 'tabir';
+  const parsedForms =
+    entryKind === 'single' ? String((parsed.morphology as any)?.forms || '').trim() : '';
+  const resolvedForms =
+    entryKind === 'single'
+      ? [forms, word, canonicalWord, parsedForms].filter(Boolean).join(' / ')
+      : '';
+
   const rawContexts = Array.isArray(parsed.contexts) ? parsed.contexts : [];
   let matchedRawContexts = rawContexts.filter(
     (c: any) =>
       c &&
       typeof c.sentence === 'string' &&
       c.sentence.trim().length > 10 &&
-      (isRelaxedStyle
-        ? sentenceContainsTargetWord(c.sentence, canonicalWord || word, resolvedForms, true) ||
-          sentenceContainsTargetWord(c.sentence, word, resolvedForms, true)
-        : sentenceContainsTargetWord(c.sentence, canonicalWord || word, resolvedForms, false))
+      (verifySentenceForEntry(c.sentence, canonicalWord || word, resolvedForms, inputTypeTags) ||
+        verifySentenceForEntry(c.sentence, word, resolvedForms, inputTypeTags))
   );
 
-  // For proverbs / duas / idioms, if Gemini produced valid Arabic contexts with slight classical wording variance,
-  // never discard all of them and return empty [] on the first click!
-  if (isRelaxedStyle && matchedRawContexts.length === 0 && rawContexts.length > 0) {
+  // For Dua / Mesel, if Gemini returned natural classical dialogue/literary usage with slight wording variation,
+  // avoid returning 0 contexts on first click (still never allowing unrelated single-verb news!)
+  if ((entryKind === 'dua' || entryKind === 'mesel') && matchedRawContexts.length === 0 && rawContexts.length > 0) {
     matchedRawContexts = rawContexts.filter(
       (c: any) =>
         c &&
         typeof c.sentence === 'string' &&
+        !c.url &&
         (c.sentence.match(/[\u0600-\u06FF]/g) || []).length >= 10
     );
   }
@@ -1484,7 +1417,7 @@ Cevabını YALNIZCA geçerli bir JSON nesnesi olarak döndür:
       src
     );
     if (!verifiedUrl && (!src || !looksLikeBookOrAi)) {
-      src = contextStyle === 'dua' ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
+      src = entryKind === 'dua' ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
     }
     return {
       sentence: String(c.sentence).trim(),
@@ -1845,7 +1778,8 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
-            const contextStyle = detectContextStyle(word, typeTags);
+            const entryClass = classifyArabicEntry(word, typeTags);
+            const contextStyle = entryClass.kind;
 
             // Serve cached AI/press enrichment immediately (saves latency + daily AI quota!)
             const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
@@ -1856,22 +1790,34 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
-            // 1. Run local Mazi + Root + Harf-i Cer normalizer first
-            const localMorph = analyzeArabicMorphologyLocally(word);
-            const searchWord = localMorph.canonicalWord || word;
-            const combinedLocalForms = [forms, word, localMorph.forms].filter(Boolean).join(' / ');
+            // 1. Run local Mazi + Root + Harf-i Cer normalizer ONLY for single-word entries
+            // NEVER let local morph reduce a Mesel / Kalıp / Tabir / Dua to a lone verb!
+            const localMorph = entryClass.isMultiWord
+              ? {
+                  canonicalWord: word,
+                  root: '',
+                  forms: '',
+                  preposition: '',
+                  prepositionUsages: [],
+                  typeTags: [],
+                  domainTags: [],
+                }
+              : analyzeArabicMorphologyLocally(word);
+            const searchWord = entryClass.isMultiWord ? word : localMorph.canonicalWord || word;
+            const combinedLocalForms = entryClass.isMultiWord
+              ? ''
+              : [forms, word, localMorph.forms].filter(Boolean).join(' / ');
 
-            // 2. Fetch real full-body article sentences ($0 search cost)
-            // Skip slow newspaper scraping for Dua/Nezaket and Mesel when Gemini API is active
-            // so literary/dialogue contexts return immediately (~1-2s) on the very first click!
-            const skipPressScrape =
-              contextStyle === 'dua' || (contextStyle === 'mesel' && Boolean(apiKey));
+            // 2. Priority 1: Live Arabic Press FIRST (except Dua/Nezaket)
+            // Uses strict multi-word quoted phrase queries for Mesel/Kalıp/Tabir (NEVER lone verbs!)
+            const skipPressScrape = contextStyle === 'dua';
             const bodyContexts = skipPressScrape
               ? []
               : await fetchLiveArabicPressBodyContexts(
                   searchWord,
                   domains,
-                  combinedLocalForms
+                  combinedLocalForms,
+                  typeTags
                 );
 
             if (apiKey) {
@@ -1917,10 +1863,10 @@ export function kelimatApiPlugin(): Plugin {
                 });
                 const quotaAfter = incrementDailyQuota();
 
-                // If Gemini discovered a different Mazi lemma (e.g., irregular/weak root) and we didn't have enough contexts,
-                // run one extra targeted live body fetch using Gemini's exact Mazi + forms!
+                // Only run an extra single-word live fetch if Gemini found a different Mazi lemma for a SINGLE word
                 let finalContexts = [...aiResult.contexts];
                 if (
+                  !entryClass.isMultiWord &&
                   finalContexts.length < 2 &&
                   aiResult.canonicalWord &&
                   getCoreNormalized(aiResult.canonicalWord) !== getCoreNormalized(searchWord)
@@ -1928,7 +1874,8 @@ export function kelimatApiPlugin(): Plugin {
                   const extraBody = await fetchLiveArabicPressBodyContexts(
                     aiResult.canonicalWord,
                     domains,
-                    [aiResult.morphology?.forms, word].filter(Boolean).join(' / ')
+                    [aiResult.morphology?.forms, word].filter(Boolean).join(' / '),
+                    typeTags
                   );
                   const existingKeys = new Set(
                     finalContexts.map((c) => stripHarakat(c.sentence).slice(0, 35))

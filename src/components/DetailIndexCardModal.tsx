@@ -83,14 +83,18 @@ export default function DetailIndexCardModal({
           id: generateId(),
           sentence: c.sentence,
           source: c.source || 'Arap Basını',
-          category: c.category || 'Basın',
+          category: c.category || '',
           date: c.date || '',
           url: c.url || '',
           note: c.note || '',
         }));
 
+      const incomingWord = !onlyContexts && res.data.canonicalWord ? res.data.canonicalWord.trim() : '';
+      const entryIsMultiWord = entry.word.trim().split(/\s+/).length >= 2;
       const canonicalWord =
-        !onlyContexts && res.data.canonicalWord ? res.data.canonicalWord : entry.word;
+        incomingWord && (!entryIsMultiWord || incomingWord.split(/\s+/).length >= 2)
+          ? incomingWord
+          : entry.word;
 
       const updatedEntry: WordEntry = {
         ...entry,
