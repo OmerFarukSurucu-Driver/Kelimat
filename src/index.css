@@ -175,3 +175,144 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+   SQUARE KUFIC "كلمات" — SIGNAL RED CALLIGRAPHIC SWEEP ANIMATION
+   Signal Red traverses Electric Blue Kufic strokes from ك -> ل -> م -> ا -> ت
+   ============================================================================ */
+
+@keyframes kufic-stroke-sweep {
+  0% {
+    stroke-dashoffset: 102;
+    opacity: 0;
+  }
+  2% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes kufic-dot-ignite {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes intro-wordmark-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Intro Splash continuous calligraphic sequence (~2.05s total traversal) */
+.kufic-logo-intro .kufic-sweep {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  opacity: 0;
+}
+
+.kufic-logo-intro .kufic-seg-kaf {
+  animation: kufic-stroke-sweep 680ms cubic-bezier(0.45, 0, 0.25, 1) 240ms forwards;
+}
+
+.kufic-logo-intro .kufic-seg-lam {
+  animation: kufic-stroke-sweep 300ms cubic-bezier(0.4, 0, 0.2, 1) 860ms forwards;
+}
+
+.kufic-logo-intro .kufic-seg-mim {
+  animation: kufic-stroke-sweep 280ms cubic-bezier(0.4, 0, 0.2, 1) 960ms forwards;
+}
+
+.kufic-logo-intro .kufic-seg-alif {
+  animation: kufic-stroke-sweep 520ms cubic-bezier(0.45, 0, 0.25, 1) 900ms forwards;
+}
+
+.kufic-logo-intro .kufic-seg-ta {
+  animation: kufic-stroke-sweep 520ms cubic-bezier(0.45, 0, 0.25, 1) 1380ms forwards;
+}
+
+.kufic-logo-intro .kufic-dot {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.kufic-logo-intro .kufic-dot-1 {
+  animation: kufic-dot-ignite 180ms ease-out 1820ms forwards;
+}
+
+.kufic-logo-intro .kufic-dot-2 {
+  animation: kufic-dot-ignite 180ms ease-out 1910ms forwards;
+}
+
+/* Interactive Header Logo: Electric Blue at rest -> Signal Red sweeps across on hover! */
+.kufic-logo-interactive .kufic-sweep {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  transition: stroke-dashoffset 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.kufic-logo-interactive .kufic-seg-kaf {
+  transition-delay: 0ms;
+}
+
+.kufic-logo-interactive .kufic-seg-lam {
+  transition-delay: 140ms;
+  transition-duration: 240ms;
+}
+
+.kufic-logo-interactive .kufic-seg-mim {
+  transition-delay: 190ms;
+  transition-duration: 220ms;
+}
+
+.kufic-logo-interactive .kufic-seg-alif {
+  transition-delay: 160ms;
+  transition-duration: 360ms;
+}
+
+.kufic-logo-interactive .kufic-seg-ta {
+  transition-delay: 320ms;
+  transition-duration: 340ms;
+}
+
+.kufic-logo-interactive .kufic-dot {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.kufic-logo-interactive .kufic-dot-1 {
+  transition-delay: 520ms;
+}
+
+.kufic-logo-interactive .kufic-dot-2 {
+  transition-delay: 580ms;
+}
+
+.group:hover .kufic-logo-interactive .kufic-sweep,
+.kufic-logo-interactive:hover .kufic-sweep {
+  stroke-dashoffset: 0;
+}
+
+.group:hover .kufic-logo-interactive .kufic-dot,
+.kufic-logo-interactive:hover .kufic-dot {
+  opacity: 1;
+}
+
+.intro-wordmark-animate {
+  opacity: 0;
+  animation: intro-wordmark-rise 420ms ease-out 1720ms forwards;
+}

@@ -3,11 +3,13 @@ import { Volume2 } from 'lucide-react';
 
 interface AudioPlayerProps {
   blob?: Blob | null;
+  src?: string | null;
   compact?: boolean;
 }
 
 export const AudioPlayer = React.memo(function AudioPlayer({
   blob,
+  src,
   compact = false,
 }: AudioPlayerProps) {
   const [url, setUrl] = useState<string | null>(null);
@@ -15,17 +17,21 @@ export const AudioPlayer = React.memo(function AudioPlayer({
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
-    if (!blob) {
-      setUrl(null);
-      setPlaying(false);
-      return;
+    if (blob) {
+      const objUrl = URL.createObjectURL(blob);
+      setUrl(objUrl);
+      return () => {
+        URL.revokeObjectURL(objUrl);
+      };
     }
-    const objUrl = URL.createObjectURL(blob);
-    setUrl(objUrl);
-    return () => {
-      URL.revokeObjectURL(objUrl);
-    };
-  }, [blob]);
+    if (src) {
+      setUrl(src);
+      return undefined;
+    }
+    setUrl(null);
+    setPlaying(false);
+    return undefined;
+  }, [blob, src]);
 
   if (!url) return null;
 

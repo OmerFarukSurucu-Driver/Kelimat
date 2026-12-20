@@ -65,15 +65,25 @@ export default function DetailIndexCardModal({
     setAiInfo('');
     setAiIsWarning(false);
     try {
+      const isMultiWord = entry.word.trim().split(/\s+/).filter(Boolean).length >= 2;
+      const MULTI_WORD_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
+      const hintTags = onlyContexts
+        ? entry.typeTags || []
+        : isMultiWord
+        ? (entry.typeTags || []).filter((t) => MULTI_WORD_TAGS.has(t))
+        : [];
+
       const res = await enrichWordWithAI({
         word: entry.word,
         meaning: entry.meaning,
-        forms: entry.morphology?.forms || '',
-        typeTags: entry.typeTags || [],
+        forms: onlyContexts ? entry.morphology?.forms || '' : '',
+        typeTags: hintTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
+        forceRefresh: !onlyContexts,
       });
 
+      const isFullAI = res.mode === 'gemini-grounded';
       const existingKeys = new Set(
         (entry.contexts || []).map((c) => stripHarakat(c.sentence).slice(0, 36))
       );
@@ -103,6 +113,24 @@ export default function DetailIndexCardModal({
         contexts: [...freshContexts, ...(entry.contexts || [])],
         ...(onlyContexts
           ? {}
+          : isFullAI
+          ? {
+              // Full Gemini tashih: replace and correct POS tags, root, forms, prepositions, synonyms, antonyms
+              meaning: entry.meaning || res.data.meaning || '',
+              typeTags: Array.isArray(res.data.typeTags) ? res.data.typeTags : entry.typeTags || [],
+              domainTags: [],
+              nuance: res.data.nuance !== undefined ? res.data.nuance || '' : entry.nuance || '',
+              morphology: {
+                root: res.data.morphology?.root ?? '',
+                forms: res.data.morphology?.forms ?? '',
+                preposition: res.data.morphology?.preposition ?? '',
+              },
+              prepositionUsages: Array.isArray(res.data.prepositionUsages)
+                ? res.data.prepositionUsages
+                : [],
+              synonyms: Array.isArray(res.data.synonyms) ? res.data.synonyms : [],
+              antonyms: Array.isArray(res.data.antonyms) ? res.data.antonyms : [],
+            }
           : {
               typeTags:
                 entry.typeTags && entry.typeTags.length > 0
@@ -290,7 +318,9 @@ export default function DetailIndexCardModal({
 
           <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              {entry.audioBlob && <AudioPlayer blob={entry.audioBlob} />}
+              {(entry.audioBlob || entry.audioUrl) && (
+                <AudioPlayer blob={entry.audioBlob} src={entry.audioUrl} />
+              )}
               {allTags.map((tag) => (
                 <span
                   key={tag}

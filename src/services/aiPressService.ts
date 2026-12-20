@@ -571,11 +571,15 @@ async function directMobileGeminiEnrich(params: {
   typeTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
+  forceRefresh?: boolean;
 }): Promise<AIEnrichResponse> {
   const apiKey = getSavedGeminiKey();
   const quotaBefore = getClientDailyQuota();
 
-  const inputTags = params.typeTags || [];
+  const MULTI_WORD_HINT_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
+  const inputTags = params.forceRefresh
+    ? (params.typeTags || []).filter((t) => MULTI_WORD_HINT_TAGS.has(t))
+    : params.typeTags || [];
   const classification = classifyArabicEntry(params.word, inputTags);
   const entryKind = classification.kind;
   const isDua = entryKind === 'dua';
@@ -619,12 +623,13 @@ async function directMobileGeminiEnrich(params: {
   const prompt = buildUnifiedLexiconPrompt({
     word: params.word,
     meaning: params.meaning,
-    forms: entryKind === 'single' ? params.forms : '',
+    forms: entryKind === 'single' && !params.forceRefresh ? params.forms : '',
     classification,
     preferredDomains,
     preFetchedContexts: preFetchedPress,
     allowedTypeTags: TYPE_TAGS,
     allowWebSearch: needSearch,
+    reanalyze: Boolean(params.forceRefresh),
   });
 
   const selectedModel = getSavedGeminiModel();
@@ -819,6 +824,37 @@ async function directMobileGeminiEnrich(params: {
       meaning: String(u.meaning || '').trim(),
     }));
 
+  let cleanTypeTags = Array.from(
+    new Set(
+      (Array.isArray(parsed.typeTags) ? parsed.typeTags : []).filter(
+        (t: unknown): t is string => typeof t === 'string' && validTypeSet.has(t)
+      )
+    )
+  );
+  if (classification.isDefiniteNoun) {
+    cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+    if (cleanTypeTags.length === 0) cleanTypeTags = ['İsim'];
+  }
+  if (entryKind === 'single' && cleanTypeTags.includes('Fiil') && cleanTypeTags.includes('İsim')) {
+    const looksLikeNounForms = /ج\./.test(formsStr);
+    cleanTypeTags = looksLikeNounForms
+      ? cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
+      : cleanTypeTags.filter((t) => t !== 'İsim');
+  }
+  const isNounOrAdjOnly =
+    entryKind === 'single' &&
+    !cleanTypeTags.includes('Fiil') &&
+    (cleanTypeTags.includes('İsim') || cleanTypeTags.includes('Sıfat') || cleanTypeTags.includes('Zarf'));
+  if (isNounOrAdjOnly) {
+    cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Harf-i Cerli Fiil');
+  }
+
+  const finalPrepUsages = isNounOrAdjOnly ? [] : prepositionUsages;
+  const finalMorphPrep = isNounOrAdjOnly
+    ? ''
+    : String((parsed.morphology as any)?.preposition || '').trim() ||
+      finalPrepUsages.map((u) => u.preposition).join(' / ');
+
   return {
     mode: 'gemini-grounded',
     quota: quotaAfter,
@@ -828,20 +864,16 @@ async function directMobileGeminiEnrich(params: {
       originalInput: params.word,
       meaning: String(parsed.meaning || '').trim(),
       nuance: String(parsed.nuance || '').trim(),
-      typeTags: (Array.isArray(parsed.typeTags) ? parsed.typeTags : []).filter(
-        (t: unknown): t is string => typeof t === 'string' && validTypeSet.has(t)
-      ),
+      typeTags: cleanTypeTags,
       domainTags: (Array.isArray(parsed.domainTags) ? parsed.domainTags : []).filter(
         (d: unknown): d is string => typeof d === 'string' && validDomainSet.has(d)
       ),
       morphology: {
         root: String((parsed.morphology as any)?.root || '').trim(),
         forms: formsStr,
-        preposition:
-          String((parsed.morphology as any)?.preposition || '').trim() ||
-          prepositionUsages.map((u) => u.preposition).join(' / '),
+        preposition: finalMorphPrep,
       },
-      prepositionUsages,
+      prepositionUsages: finalPrepUsages,
       synonyms: (Array.isArray(parsed.synonyms) ? parsed.synonyms : []).filter(
         (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
       ),
@@ -887,6 +919,7 @@ export async function enrichWordWithAI(params: {
   typeTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
+  forceRefresh?: boolean;
 }): Promise<AIEnrichResponse> {
   const endpoint = resolveApiUrl('/api/ai-enrich');
   if (!endpoint) {
@@ -906,6 +939,7 @@ export async function enrichWordWithAI(params: {
         typeTags: params.typeTags || [],
         domains: params.domains || [],
         onlyContexts: Boolean(params.onlyContexts),
+        forceRefresh: Boolean(params.forceRefresh),
         apiKey,
         model,
       }),

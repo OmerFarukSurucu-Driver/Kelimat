@@ -315,9 +315,9 @@ export default function AnkiReviewView({
             </div>
           )}
 
-          {direction === 'ar-tr' && currentCard.audioBlob && (
+          {direction === 'ar-tr' && (currentCard.audioBlob || currentCard.audioUrl) && (
             <div className="mt-3">
-              <AudioPlayer blob={currentCard.audioBlob} />
+              <AudioPlayer blob={currentCard.audioBlob} src={currentCard.audioUrl} />
             </div>
           )}
 

@@ -63,8 +63,11 @@ export interface WordEntry {
   synonyms: string[];
   antonyms: string[];
   audioBlob?: Blob;
+  audioUrl?: string;
+  audioPath?: string;
   imageBlob?: Blob;
   imageUrl?: string;
+  imagePath?: string;
   imageCredit?: string;
   youtubeClips?: YouTubeClip[];
   contexts: PressContext[];

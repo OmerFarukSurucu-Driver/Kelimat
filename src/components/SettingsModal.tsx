@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CloudUpload,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  LogOut,
   Sparkles,
   Square,
   Upload,
+  User,
   X,
 } from 'lucide-react';
 import { DEFAULT_PRESS_SOURCES } from '../constants/kelimat';
@@ -34,6 +37,11 @@ import { base64ToBlob, blobToBase64 } from '../utils/db';
 import { normalizeImportedEntry } from '../utils/normalizeEntry';
 
 interface SettingsModalProps {
+  userEmail?: string;
+  userName?: string;
+  legacyLocalCount?: number;
+  onMigrateLegacyLocal?: () => Promise<void>;
+  onSignOut?: () => Promise<void>;
   entries: WordEntry[];
   pressSources: PressSource[];
   onUpdateEntry: (entry: WordEntry) => Promise<void>;
@@ -51,6 +59,11 @@ interface SerializedEntry extends Omit<WordEntry, 'audioBlob' | 'imageBlob'> {
 }
 
 export default function SettingsModal({
+  userEmail,
+  userName,
+  legacyLocalCount = 0,
+  onMigrateLegacyLocal,
+  onSignOut,
   entries,
   pressSources,
   onUpdateEntry,
@@ -363,6 +376,63 @@ export default function SettingsModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-6">
+          {/* Account & Cloud Sync Section */}
+          {userEmail && (
+            <div className="p-4 border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="h-8 w-8 bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                    <User className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    {userName && (
+                      <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {userName}
+                      </div>
+                    )}
+                    <div className="font-mono-swiss text-[11px] text-[var(--text-secondary)] truncate">
+                      {userEmail}
+                    </div>
+                  </div>
+                </div>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="px-3 h-8 border border-[var(--border-strong)] hover:border-[var(--signal-red)] hover:text-[var(--signal-red)] text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Çıkış Yap
+                  </button>
+                )}
+              </div>
+
+              {legacyLocalCount > 0 && onMigrateLegacyLocal && (
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    Bu cihazda önceki oturumdan <strong>{legacyLocalCount}</strong> yerel kayıt bulundu.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await onMigrateLegacyLocal();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    Hesabıma Aktar
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* AI & Free Tier Gemini Setup */}
           <form
             onSubmit={handleSaveAISettings}

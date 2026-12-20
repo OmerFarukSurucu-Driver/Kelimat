@@ -41,29 +41,48 @@ export default function EntryFormModal({
 }: EntryFormModalProps) {
   const [word, setWord] = useState(initialEntry?.word || '');
   const [meaning, setMeaning] = useState(initialEntry?.meaning || '');
+  const [meaningTouched, setMeaningTouched] = useState(false);
   const [nuance, setNuance] = useState(initialEntry?.nuance || '');
   const [dateKey, setDateKey] = useState(initialEntry?.dateKey || getTodayDateKey());
   const [typeTags, setTypeTags] = useState<string[]>(initialEntry?.typeTags || []);
   const [root, setRoot] = useState(initialEntry?.morphology?.root || '');
   const [forms, setForms] = useState(initialEntry?.morphology?.forms || '');
   const [preposition, setPreposition] = useState(initialEntry?.morphology?.preposition || '');
-  const [prepositionUsages, setPrepositionUsages] = useState<PrepositionUsage[]>(
-    initialEntry?.prepositionUsages || []
+  const [prepositionUsages, setPrepositionUsages] = useState<PrepositionUsage[]>(() =>
+    Array.isArray(initialEntry?.prepositionUsages)
+      ? initialEntry.prepositionUsages
+          .filter((u): u is PrepositionUsage => Boolean(u && typeof u === 'object'))
+          .map((u) => ({
+            preposition: typeof u.preposition === 'string' ? u.preposition : '',
+            meaning: typeof u.meaning === 'string' ? u.meaning : '',
+          }))
+      : []
   );
-  const [synonymsInput, setSynonymsInput] = useState((initialEntry?.synonyms || []).join('، '));
-  const [antonymsInput, setAntonymsInput] = useState((initialEntry?.antonyms || []).join('، '));
-  const [contexts, setContexts] = useState<PressContext[]>(initialEntry?.contexts || []);
+  const [synonymsInput, setSynonymsInput] = useState(
+    (Array.isArray(initialEntry?.synonyms) ? initialEntry.synonyms : []).join('، ')
+  );
+  const [antonymsInput, setAntonymsInput] = useState(
+    (Array.isArray(initialEntry?.antonyms) ? initialEntry.antonyms : []).join('، ')
+  );
+  const [contexts, setContexts] = useState<PressContext[]>(
+    Array.isArray(initialEntry?.contexts) ? initialEntry.contexts : []
+  );
 
   // AI Auto-Tag & Live Press State
   const [aiBusy, setAiBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [aiNotice, setAiNotice] = useState('');
   const [aiMode, setAiMode] = useState('');
   const [aiQuota, setAiQuota] = useState<AIQuotaInfo | null>(null);
 
   // Media State (Manual for now; YouTube AI clips planned for next phase)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(initialEntry?.audioBlob || null);
+  const [audioUrl, setAudioUrl] = useState<string | undefined>(initialEntry?.audioUrl);
+  const [audioPath, setAudioPath] = useState<string | undefined>(initialEntry?.audioPath);
   const [imageBlob, setImageBlob] = useState<Blob | null>(initialEntry?.imageBlob || null);
   const [imageUrl, setImageUrl] = useState<string | undefined>(initialEntry?.imageUrl);
+  const [imagePath, setImagePath] = useState<string | undefined>(initialEntry?.imagePath);
   const [imageCredit, setImageCredit] = useState<string | undefined>(initialEntry?.imageCredit);
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -174,18 +193,36 @@ export default function EntryFormModal({
     if (!word.trim() || aiBusy) return;
     setAiBusy(true);
     setAiNotice('');
+    setSaveError('');
     const typedWord = word.trim();
+    const arabicWordChangedFromInitial =
+      Boolean(initialEntry) &&
+      stripHarakat(typedWord) !== stripHarakat(initialEntry?.word || '');
+    const isMultiWord = typedWord.split(/\s+/).filter(Boolean).length >= 2;
+    const MULTI_WORD_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
+    // Never pass old wrong single-word POS tags (Fiil/İsim/Sıfat/Zarf) or stale forms to AI during analysis/correction!
+    // AND if the user replaced the Arabic word (e.g. كتب -> الأسد) without editing the meaning box yet,
+    // NEVER send the OLD word's meaning ("yazmak") to Gemini — that was what tricked Gemini into making الأسد a verb!
+    const cleanHintTags = isMultiWord ? typeTags.filter((t) => MULTI_WORD_TAGS.has(t)) : [];
+    const meaningHintForAI =
+      arabicWordChangedFromInitial && !meaningTouched
+        ? ''
+        : initialEntry && !meaningTouched
+        ? ''
+        : meaning.trim();
     try {
       const res = await enrichWordWithAI({
         word: typedWord,
-        meaning: meaning.trim(),
-        forms: forms.trim(),
-        typeTags,
+        meaning: meaningHintForAI,
+        forms: '',
+        typeTags: cleanHintTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts: false,
+        forceRefresh: true,
       });
 
       const d = res.data;
+      const isFullAI = res.mode === 'gemini-grounded';
       setAiMode(res.mode);
       if (res.quota) setAiQuota(res.quota);
 
@@ -196,44 +233,68 @@ export default function EntryFormModal({
         setWord(nextCanonical);
       }
 
-      if (!meaning.trim() && d.meaning) setMeaning(d.meaning);
-      if (!nuance.trim() && d.nuance) setNuance(d.nuance);
-
-      // Strict zero-guess tagging: only update typeTags if user hasn't picked any or AI found confident ones
-      if (Array.isArray(d.typeTags) && d.typeTags.length > 0) {
-        setTypeTags(d.typeTags);
+      if (d.meaning && (!meaning.trim() || !meaningTouched || arabicWordChangedFromInitial)) {
+        setMeaning(d.meaning);
+        setMeaningTouched(false);
       }
 
-      if (d.morphology?.root) setRoot(d.morphology.root);
-      if (d.morphology?.forms) setForms(d.morphology.forms);
-      if (
-        d.morphology?.preposition !== undefined &&
-        (d.morphology.preposition || !preposition.trim())
-      ) {
-        setPreposition(d.morphology.preposition);
+      if (isFullAI) {
+        // Full AI tashih: overwrite & correct ALL linguistic fields cleanly (including clearing wrong verb prepositions on nouns!)
+        if (d.nuance !== undefined) setNuance(d.nuance || '');
+        if (Array.isArray(d.typeTags)) setTypeTags(d.typeTags);
+        if (d.morphology) {
+          setRoot(d.morphology.root || '');
+          setForms(d.morphology.forms || '');
+          setPreposition(d.morphology.preposition || '');
+        }
+        if (Array.isArray(d.prepositionUsages)) {
+          setPrepositionUsages(d.prepositionUsages);
+        }
+        if (Array.isArray(d.synonyms)) {
+          setSynonymsInput(d.synonyms.join('، '));
+        }
+        if (Array.isArray(d.antonyms)) {
+          setAntonymsInput(d.antonyms.join('، '));
+        }
+      } else {
+        // Offline fallback: only fill empty fields so we never wipe valid data without Gemini
+        if (!nuance.trim() && d.nuance) setNuance(d.nuance);
+        if (Array.isArray(d.typeTags) && d.typeTags.length > 0) setTypeTags(d.typeTags);
+        if (d.morphology?.root) setRoot(d.morphology.root);
+        if (d.morphology?.forms) setForms(d.morphology.forms);
+        if (d.morphology?.preposition && !preposition.trim()) {
+          setPreposition(d.morphology.preposition);
+        }
+        if (Array.isArray(d.prepositionUsages) && d.prepositionUsages.length > 0) {
+          setPrepositionUsages(d.prepositionUsages);
+        }
+        if (!synonymsInput.trim() && d.synonyms?.length) setSynonymsInput(d.synonyms.join('، '));
+        if (!antonymsInput.trim() && d.antonyms?.length) setAntonymsInput(d.antonyms.join('، '));
       }
-      if (Array.isArray(d.prepositionUsages) && d.prepositionUsages.length > 0) {
-        setPrepositionUsages(d.prepositionUsages);
-      }
-      if (!synonymsInput.trim() && d.synonyms?.length) setSynonymsInput(d.synonyms.join('، '));
-      if (!antonymsInput.trim() && d.antonyms?.length) setAntonymsInput(d.antonyms.join('، '));
+
       if (d.contexts?.length) {
-        setContexts((prev) => mergeContexts(prev, d.contexts));
+        setContexts((prev) =>
+          arabicWordChangedFromInitial ? mergeContexts([], d.contexts) : mergeContexts(prev, d.contexts)
+        );
+      } else if (arabicWordChangedFromInitial) {
+        setContexts([]);
       }
 
       const maziPrefix = normalizedChanged
-        ? `Mazi esas alındı: "${typedWord}" → "${nextCanonical}". `
+        ? `Biçim düzeltildi: "${typedWord}" → "${nextCanonical}". `
         : '';
       if (res.warning) {
         setAiNotice(`${maziPrefix}${res.warning}`);
       } else {
         setAiNotice(
-          `${maziPrefix}Kök, harf-i cer ve ${d.contexts?.length || 0} güncel basın gövde cümlesi çıkarıldı.`
+          `${maziPrefix}${initialEntry ? 'Tür, kök, çekimler, harf-i cer ve eş/zıt anlamlılar YZ ile tashih edildi' : 'Tür, kök, çekimler, harf-i cer çıkarıldı'} (${d.contexts?.length || 0} bağlam).`
         );
       }
       showToast?.(
-        normalizedChanged
-          ? `Mazi esas alındı (${nextCanonical}) ve analiz tamamlandı.`
+        initialEntry
+          ? 'YZ tashihi tamamlandı — kontrol edip Değişiklikleri Kaydet’e basın.'
+          : normalizedChanged
+          ? `Biçim normalize edildi (${nextCanonical}) ve analiz tamamlandı.`
           : 'YZ morfoloji, harf-i cer ve basın taraması tamamlandı.'
       );
     } catch (err: unknown) {
@@ -245,19 +306,30 @@ export default function EntryFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!word.trim() || aiBusy) return;
+    if (aiBusy || saving) return;
+    setSaveError('');
 
     let finalWord = word.trim();
+    if (!finalWord) {
+      setSaveError('Lütfen Arapça kelime veya ifade alanını doldurun.');
+      return;
+    }
+
     let finalMeaning = meaning.trim();
     let finalNuance = nuance.trim();
-    let finalTypeTags = typeTags;
+    let finalTypeTags = Array.isArray(typeTags) ? typeTags : [];
     let finalRoot = root.trim();
     let finalForms = forms.trim();
     let finalPrep = preposition.trim();
-    let finalPrepUsages = prepositionUsages.filter((u) => u.preposition.trim());
+    let finalPrepUsages = (Array.isArray(prepositionUsages) ? prepositionUsages : [])
+      .filter((u) => u && typeof u.preposition === 'string' && u.preposition.trim().length > 0)
+      .map((u) => ({
+        preposition: u.preposition.trim(),
+        meaning: typeof u.meaning === 'string' ? u.meaning.trim() : '',
+      }));
     let finalSynonyms = parseList(synonymsInput);
     let finalAntonyms = parseList(antonymsInput);
-    let finalContexts = contexts;
+    let finalContexts = Array.isArray(contexts) ? contexts : [];
 
     const shouldAutoEnrich =
       !initialEntry &&
@@ -299,7 +371,9 @@ export default function EntryFormModal({
     }
 
     if (!finalMeaning) {
-      setAiNotice('Lütfen Türkçe anlam girin veya Ayarlar’dan Gemini API anahtarı ekleyin.');
+      const msg = 'Lütfen Türkçe anlam girin veya Ayarlar’dan Gemini API anahtarı ekleyin.';
+      setAiNotice(msg);
+      setSaveError(msg);
       return;
     }
 
@@ -309,7 +383,7 @@ export default function EntryFormModal({
       wordPlain: stripHarakat(finalWord),
       meaning: finalMeaning,
       nuance: finalNuance,
-      dateKey,
+      dateKey: dateKey || initialEntry?.dateKey || getTodayDateKey(),
       createdAt: initialEntry?.createdAt || Date.now(),
       typeTags: finalTypeTags,
       domainTags: [],
@@ -322,15 +396,25 @@ export default function EntryFormModal({
       synonyms: finalSynonyms,
       antonyms: finalAntonyms,
       audioBlob: audioBlob || undefined,
+      audioUrl: audioBlob ? undefined : audioUrl,
+      audioPath: audioBlob ? audioPath : audioUrl ? audioPath : undefined,
       imageBlob: imageBlob || undefined,
       imageUrl: imageBlob ? undefined : imageUrl,
+      imagePath: imageBlob ? imagePath : imageUrl ? imagePath : undefined,
       imageCredit: imageBlob ? undefined : imageCredit,
       youtubeClips: initialEntry?.youtubeClips || [],
       contexts: finalContexts,
       srs: initialEntry?.srs || createInitialSRS(),
     };
 
-    await onSave(entry);
+    setSaving(true);
+    try {
+      await onSave(entry);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : 'Kayıt kaydedilemedi. Lütfen tekrar deneyin.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -356,7 +440,7 @@ export default function EntryFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-5 flex-1">
+        <form onSubmit={handleSubmit} noValidate className="p-5 overflow-y-auto space-y-5 flex-1">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
@@ -423,7 +507,7 @@ export default function EntryFormModal({
                 ) : (
                   <>
                     <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
-                    YZ: Analiz Et & Basından Çek
+                    {initialEntry ? 'YZ: Tashih Et & Basından Çek' : 'YZ: Analiz Et & Basından Çek'}
                   </>
                 )}
               </button>
@@ -449,7 +533,10 @@ export default function EntryFormModal({
                 type="text"
                 required={!getSavedGeminiKey()}
                 value={meaning}
-                onChange={(e) => setMeaning(e.target.value)}
+                onChange={(e) => {
+                  setMeaning(e.target.value);
+                  setMeaningTouched(true);
+                }}
                 placeholder="Örn: Açıklama yapmak, oy kullanmak"
                 className="w-full px-3 py-2 text-sm border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -714,12 +801,16 @@ export default function EntryFormModal({
                     />
                   </label>
                 </div>
-                {audioBlob && (
+                {(audioBlob || audioUrl) && (
                   <div className="flex items-center justify-between pt-1">
-                    <AudioPlayer blob={audioBlob} compact />
+                    <AudioPlayer blob={audioBlob} src={audioUrl} compact />
                     <button
                       type="button"
-                      onClick={() => setAudioBlob(null)}
+                      onClick={() => {
+                        setAudioBlob(null);
+                        setAudioUrl(undefined);
+                        setAudioPath(undefined);
+                      }}
                       className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
                     >
                       Kaldır
@@ -755,6 +846,7 @@ export default function EntryFormModal({
                       onClick={() => {
                         setImageBlob(null);
                         setImageUrl(undefined);
+                        setImagePath(undefined);
                         setImageCredit(undefined);
                       }}
                       className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
@@ -771,22 +863,34 @@ export default function EntryFormModal({
             <div className="text-xs text-[var(--signal-red)] font-mono-swiss">{mediaError}</div>
           )}
 
+          {saveError && (
+            <div
+              role="alert"
+              className="p-3 border border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)] leading-relaxed"
+            >
+              {saveError}
+            </div>
+          )}
+
           <div className="pt-4 border-t border-[var(--border-strong)] flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 min-h-[42px] text-xs font-semibold uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+              disabled={saving}
+              className="px-4 min-h-[42px] text-xs font-semibold uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)] disabled:opacity-50"
             >
               İptal
             </button>
             <button
               type="submit"
-              disabled={aiBusy}
+              disabled={aiBusy || saving}
               className="px-5 min-h-[42px] text-xs font-semibold uppercase tracking-wider bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 inline-flex items-center gap-2"
             >
-              {aiBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {(aiBusy || saving) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {aiBusy
                 ? 'YZ İşliyor...'
+                : saving
+                ? 'Kaydediliyor...'
                 : initialEntry
                 ? 'Değişiklikleri Kaydet'
                 : 'Kaydı Oluştur'}

@@ -69,7 +69,7 @@ export const WordListRow = React.memo(function WordListRow({
           )}
 
           <div className="inline-flex items-center gap-2 ml-1 text-[var(--text-muted)]">
-            {entry.audioBlob && (
+            {(entry.audioBlob || entry.audioUrl) && (
               <span title="Ses kaydı var" className="inline-flex">
                 <Volume2 className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={1.6} aria-hidden="true" />
               </span>
@@ -139,6 +139,7 @@ interface DailyFlowViewProps {
   hasActiveSearch?: boolean;
   onSelectEntry: (id: string) => void;
   onEditEntry?: (entry: WordEntry) => void;
+  onCreateNew?: () => void;
 }
 
 const PREVIEW_ROW_LIMIT = 3;
@@ -158,6 +159,7 @@ export const DailyFlowView = React.memo(function DailyFlowView({
   hasActiveSearch = false,
   onSelectEntry,
   onEditEntry,
+  onCreateNew,
 }: DailyFlowViewProps) {
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>(() => {
     try {
@@ -217,13 +219,38 @@ export const DailyFlowView = React.memo(function DailyFlowView({
 
   if (groupedByDate.length === 0) {
     return (
-      <div className="border border-[var(--border-subtle)] p-14 text-center bg-[var(--bg-elevated)]">
-        <p className="font-display text-base font-semibold text-[var(--text-primary)]">
-          Eşleşen kayıt bulunamadı
-        </p>
-        <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-          Arama terimini değiştirin veya yeni bir kelime kaydı ekleyin.
-        </p>
+      <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] p-12 sm:p-16 text-center bg-[var(--bg-elevated)]">
+        {totalCount === 0 && !hasActiveSearch ? (
+          <>
+            <div className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
+              أَهْلًا بِكَ فِي كَلِمَات
+            </div>
+            <p className="mt-3 font-display text-lg font-semibold text-[var(--text-primary)]">
+              Kişisel kelime defterin hazır
+            </p>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md mx-auto">
+              İlk Arapça kelimeni, deyimini veya meselini ekleyerek başla; tüm kayıtların hesabında bulutta saklanır.
+            </p>
+            {onCreateNew && (
+              <button
+                type="button"
+                onClick={onCreateNew}
+                className="mt-6 h-10 px-5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold transition-colors"
+              >
+                + İlk Kelimeni Ekle
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="font-display text-base font-semibold text-[var(--text-primary)]">
+              Eşleşen kayıt bulunamadı
+            </p>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+              Arama terimini değiştirin veya yeni bir kelime kaydı ekleyin.
+            </p>
+          </>
+        )}
       </div>
     );
   }

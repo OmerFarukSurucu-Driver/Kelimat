@@ -10,6 +10,8 @@ export type ArabicEntryKind = 'dua' | 'mesel' | 'kalip' | 'tabir' | 'single';
 export interface EntryClassification {
   kind: ArabicEntryKind;
   isMultiWord: boolean;
+  /** True when the single word starts with Arabic definite article "ال" (grammatically NEVER a verb!) */
+  isDefiniteNoun: boolean;
   /** Cleaned surface phrase (harakat & dictionary parentheticals removed, alef preserved for search) */
   searchPhrase: string;
   /** Core non-stopword normalized tokens */
@@ -159,10 +161,21 @@ export function classifyArabicEntry(word: string, typeTags: string[] = []): Entr
   }
 
   const searchPhrase = surfaceNoParens.replace(/\s+(بـ|لـ)\s*$/u, '').trim();
+  const firstNormToken = rawTokens[0] || '';
+  // In Arabic grammar, the definite article "ال" NEVER attaches to a verb.
+  // Exclude known Form VIII/X verb roots that literally start with الـ (very rare: التأم, التزم, التقى, التفت, التمس, التحق, التهب, التبس, التصق, التوى)
+  const FORM8_AL_VERBS = /^(التام|التزم|التقي|التفت|التمس|التحق|التهب|التبس|التصق|التوي|التقط|التهم|التف|التجا|التحف|التحم|التاث|التذ)$/;
+  const isDefiniteNoun =
+    isSingleLemma &&
+    !fixedPreposition &&
+    firstNormToken.startsWith('ال') &&
+    firstNormToken.length >= 4 &&
+    !FORM8_AL_VERBS.test(firstNormToken);
 
   return {
     kind,
     isMultiWord: !isSingleLemma,
+    isDefiniteNoun,
     searchPhrase,
     contentTokens,
     fixedPreposition,
@@ -566,6 +579,7 @@ export function buildUnifiedLexiconPrompt(params: {
   preFetchedContexts: Array<{ sentence: string; source: string; date: string; url: string }>;
   allowedTypeTags: readonly string[];
   allowWebSearch: boolean;
+  reanalyze?: boolean;
 }): string {
   const {
     word,
@@ -576,6 +590,7 @@ export function buildUnifiedLexiconPrompt(params: {
     preFetchedContexts,
     allowedTypeTags,
     allowWebSearch,
+    reanalyze = false,
   } = params;
 
   const { kind } = classification;
@@ -591,14 +606,39 @@ export function buildUnifiedLexiconPrompt(params: {
           .join('\n')}\n`
       : '';
 
-  // Entry-kind-specific Rule 1 (Canonical Word & Morphology — NEVER collapse idioms/proverbs/kalıps to a verb!)
+  // Entry-kind-specific Rule 1 (Canonical Word, Strict POS Fiil vs İsim & Morphology)
   let canonicalRule = '';
-  if (kind === 'single') {
-    canonicalRule = `1. MAZİ ESASLI NORMALİZASYON ("canonicalWord") & KÖK:
-   - Bu TEKİL bir kelimedir. Eğer fiil veya masdar/muzari/emir çekimi ise 3. tekil eril harekeli MAZİ halini "canonicalWord" yap (tek sabit harf-i ceri varsa sonuna ekle, örn: أَدْلَى بِـ). İsim/sıfat/zarf ise harekeli sözlük halini yaz.
-   - "morphology.root": 3 veya 4 harfli boşluklu kök (örn: "د ل و").
-   - "morphology.forms": Fiiller için "الماضي / المضارع / الأمر / المصدر", isimler için tekil ve çoğul.
-   - "prepositionUsages": Aldığı her harf-i cer için {"preposition","meaning"} yaz; harf-i cersizse [].`;
+  if (kind === 'single' && classification.isDefiniteNoun) {
+    canonicalRule = `1. KESİN İSİM / SIFAT KURALI (EL-TAKILI KELİME — FİİL OLAMAZ!):
+   - Bu kelime başında **"الـ" (harf-i tarif)** taşımaktadır. Arapça dilbilgisinde başında "الـ" bulunan bir kelime KESİNLİKLE FİİL OLAMAZ!
+   - ASLA "الـ" takısını kaldırıp fiile/maziye çevirme (örn. "الأسد" → ASLA "أَسَدَ" fiili yapma; doğru sözlük hâli "أَسَدٌ" veya "الأَسَدُ", anlamı "aslan"dır!).
+   - "canonicalWord": Harekeli tekil isim/sıfat hâli (örn. "الأَسَدُ" veya "مُعَاهَدَةٌ").
+   - "typeTags": Yalnızca ["İsim"] veya ["Sıfat"] yaz. "Fiil" veya "Harf-i Cerli Fiil" YAZILMASI KESİNLİKLE YASAKTIR!
+   - "morphology.root": 3 veya 4 harfli boşluklu kök (örn. "أ س د").
+   - "morphology.forms": Tekil ve çoğul ("المفرد / ج. الجمع", örn. "أَسَدٌ / ج. أُسُودٌ، آسَادٌ"); sıfat ise müzekker/müennes/çoğul. ASLA mazi/muzari/emir fiil çekimi yazma!
+   - "morphology.preposition": "" ve "prepositionUsages": [].
+   - "synonyms": Aynı türden (isimse isim, sıfatsa sıfat) 2-4 harekeli Arapça eş anlamlı (örn. "لَيْثٌ"، "غَضَنْفَرٌ"، "ضِرْغَامٌ").
+   - "antonyms": Aynı türden 1-3 harekeli Arapça zıt anlamlı (somut varlık adının doğal zıt anlamlısı yoksa [] bırak).`;
+  } else if (kind === 'single') {
+    canonicalRule = `1. SÖZCÜK TÜRÜ AYRIMI (FİİL vs İSİM / SIFAT / ZARF — ÇOK KRİTİK!), NORMALİZASYON & MORFOLOJİ:
+   - Bu TEKİL bir sözcüktür. ÖNCE kelimenin Modern Standart Arapçadaki **EN YAYGIN, BİRİNCİL** sözcük türünü (Fiil / İsim / Sıfat / Zarf) belirle.
+   - **BİRİNCİL ANLAM KURALI:** Harekelenmemiş 3 harfli bir sözcük hem çok yaygın bir İSİM (örn. أسد = aslan, بحر = deniz, جبل = dağ, شمس = güneş, قمر = ay, كتاب = kitap, بيت = ev, رجل = adam, قلم = kalem) hem de çok nadir/arkaik bir fiil olarak okunabiliyorsa, kullanıcı açıkça fiil anlamı ("-mek/-mak") yazmadıkça **DAİMA YAYGIN İSİM ANLAMINI SEÇ**; yaygın bir ismi asla nadir bir mazi fiile çevirme!
+   - **A) EĞER İSİM, SIFAT VEYA ZARF İSE** (somut/soyut adlar, başında الـ olanlar, tenvinli veya kapalı te "ة" ile biten adlar, ism-i fâil/mef'ûl/mekân, nispet sıfatı "ـيّ/ـيّة", kırık/düzenli çoğullar, kavramsal mastar-isimler — örn. أَسَد aslan, اِقْتِصَاد ekonomi, مُعَاهَدَة antlaşma, تَقْرِير rapor, تَضَخُّم enflasyon, مَشْرُوع proje, مَرِن esnek):
+     * ASLA fiile/maziye dönüştürme! "canonicalWord" alanına harekeli tekil sözlük hâlini yaz (örn. "أَسَدٌ", "مُعَاهَدَةٌ").
+     * "typeTags": Yalnızca ["İsim"] veya ["Sıfat"] veya ["Zarf"] yaz; ASLA "Fiil" veya "Harf-i Cerli Fiil" ekleme!
+     * "morphology.root": 3 veya 4 harfli boşluklu kök (örn. "أ س د" veya "ع ه د").
+     * "morphology.forms": İsim ise tekil ve çoğul ("المفرد / ج. الجمع", örn. "أَسَدٌ / ج. أُسُودٌ", "تَقْرِيرٌ / ج. تَقَارِيرُ"); sıfat ise müzekker/müennes/çoğul. ASLA fiil çekimi (mazi/muzari/emir) yazma!
+     * "morphology.preposition": "" ve "prepositionUsages": [] (sabit harf-i cerli sıfat/isim kalıbı değilse).
+     * "synonyms": Aynı sözcük türünden (isimse isim, sıfatsa sıfat) 2-4 harekeli Arapça eş anlamlı.
+     * "antonyms": Aynı sözcük türünden 1-3 harekeli Arapça zıt anlamlı (doğal zıt anlamlısı yoksa []).
+   - **B) EĞER GERÇEKTEN FİİL İSE** (yaygın mazi/muzari/emir çekimi veya harf-i cerli fiil, örn. كتب، يكتب، أَدْلَى بِـ، يستهدف، استهداف):
+     * "canonicalWord": 3. tekil eril harekeli **MAZİ** hâli (tek sabit harf-i ceri varsa sonuna ekle, örn. "أَدْلَى بِـ", "هَيْمَنَ عَلَى").
+     * "typeTags": Sabit harf-i ceri varsa ["Fiil", "Harf-i Cerli Fiil"], harf-i cersizse ["Fiil"] yaz; ASLA "İsim" ekleme!
+     * "morphology.root": 3 veya 4 harfli boşluklu kök (örn. "د ل و").
+     * "morphology.forms": HER ZAMAN TAM 4 BİÇİM harekeli olarak: "الماضي / المضارع / الأمر / المصدر" (örn. "أَدْلَى / يُدْلِي / أَدْلِ / إِدْلَاء").
+     * "prepositionUsages": Aldığı her harf-i cer için {"preposition":"...","meaning":"..."} yaz; harf-i cersiz fiilse [] ve "morphology.preposition": "".
+     * "synonyms": Mazi fiil hâlinde 2-4 harekeli Arapça eş anlamlı fiil.
+     * "antonyms": Mazi fiil hâlinde 1-3 harekeli Arapça zıt anlamlı fiil (yoksa []).`;
   } else if (kind === 'tabir') {
     canonicalRule = `1. TABİR / EŞDİZİM BÜTÜNLÜĞÜ ("canonicalWord"):
    - Bu çok kelimeli bir TABİR / EŞDİZİM ifadesidir! ASLA içindeki tek bir fiile indirgeme; İFADENİN TAMAMINI harekeli olarak "canonicalWord" alanına yaz (fiil ile başlıyorsa yalnızca fiil kısmını mazi yapıp ifadenin kalanını AYNEN koru, örn: "لَقِيَ حَتْفَهُ", "وَضَعَ حَدًّا لِـ").
@@ -660,14 +700,16 @@ export function buildUnifiedLexiconPrompt(params: {
   return `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını araştırmacısısın.
 Girdi: "${word}"
 Tür sınıfı: ${kind.toUpperCase()}
-${meaning ? `Kullanıcı anlamı: "${meaning}"` : ''}
-${forms && kind === 'single' ? `Bilinen çekimler: "${forms}"` : ''}
+${meaning ? `Kullanıcı Türkçe anlamı (yalnızca Arapça kelimeyle uyumluysa ipucu olarak kullan; ilgisizse yok sayıp Arapça kelimenin gerçek anlamını yaz): "${meaning}"` : ''}
+${forms && kind === 'single' && !reanalyze ? `Bilinen çekimler: "${forms}"` : ''}
+${reanalyze ? 'MOD: BAĞIMSIZ TASHİH — Önceki hatalı kayıt verilerini dikkate almadan sözcük türünü (Fiil / İsim / Sıfat / Zarf), başlık biçimini, kökü, çekimleri, harf-i cerleri, eş anlamlıları ve zıt anlamlıları sıfırdan doğru biçimde üret.' : ''}
 Tercih edilen gazeteler: ${preferredList}
 ${preFetchedBlock}
 KESİN KURALLAR:
 ${canonicalRule}
 2. SIKI ETİKETLEME ("typeTags"):
    - Yalnızca şu listeden KESİN uyanları seç: ${allowedTypeTags.join(', ')}
+   - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü seç.
    - Uymuyorsa [] boş bırak; "domainTags" daima [] olsun.
 ${contextRule}
 

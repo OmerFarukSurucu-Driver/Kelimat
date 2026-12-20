@@ -12,6 +12,7 @@ import {
   Calendar,
   Download,
   Layers,
+  LogOut,
   Moon,
   Plus,
   Search,
@@ -20,26 +21,29 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { AuthGateView } from './components/AuthGateView';
 import { DailyFlowView } from './components/DailyFlowView';
+import { IntroSplash } from './components/IntroSplash';
+import { KuficLogo } from './components/KuficLogo';
 import { BlobImage } from './components/MediaWidgets';
 import { TagsView } from './components/TagsView';
+import { DEFAULT_PRESS_SOURCES } from './constants/kelimat';
 import {
-  DEFAULT_PRESS_SOURCES,
-  SAMPLE_NOUN_PHOTOS,
-  SAMPLE_TOP_ILLUSTRATED_ENTRIES,
-  SEED_ENTRIES,
-} from './constants/kelimat';
+  deleteCloudEntry,
+  fetchCloudEntries,
+  fetchCloudPressSources,
+  saveCloudPressSources,
+  upsertCloudEntriesBatch,
+  upsertCloudEntry,
+} from './services/cloudSyncService';
+import { getSupabaseClient } from './services/supabaseClient';
 import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
 import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
 import { db } from './utils/db';
-import {
-  distributeEntriesOverPastDays,
-  normalizeImportedEntry,
-  normalizeTypeTags,
-} from './utils/normalizeEntry';
 import { createInitialSRS } from './utils/srs';
 
 // Code-split heavy views and modals for faster initial load
@@ -59,6 +63,12 @@ interface ConfirmState {
 }
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<SupabaseUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authRevision, setAuthRevision] = useState(0);
+  const [legacyLocalCount, setLegacyLocalCount] = useState(0);
+  const [showIntro, setShowIntro] = useState(true);
+
   const [entries, setEntries] = useState<WordEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [pressSources, setPressSources] = useState<PressSource[]>(DEFAULT_PRESS_SOURCES);
@@ -151,7 +161,11 @@ export default function App() {
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2800);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const handleIntroDone = useCallback(() => {
+    setShowIntro(false);
   }, []);
 
   useEffect(() => {
@@ -160,141 +174,101 @@ export default function App() {
     };
   }, []);
 
-  // Load initial data from cached IndexedDB connection + auto-load Qasid 4 curriculum pack
+  // Listen to Supabase auth session (strict account gate)
   useEffect(() => {
+    const sb = getSupabaseClient();
+    if (!sb) {
+      setAuthUser(null);
+      setAuthChecking(false);
+      return;
+    }
+
+    let active = true;
+    sb.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setAuthUser(data.session?.user ?? null);
+        setAuthChecking(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthUser(null);
+        setAuthChecking(false);
+      });
+
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      setAuthUser((prev) => {
+        if (
+          prev?.id === nextUser?.id &&
+          prev?.email === nextUser?.email &&
+          prev?.user_metadata?.full_name === nextUser?.user_metadata?.full_name
+        ) {
+          return prev;
+        }
+        return nextUser;
+      });
+      setAuthChecking(false);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [authRevision]);
+
+  const authUserId = authUser?.id ?? null;
+
+  // Load authenticated user's private cloud entries (new accounts start completely empty!)
+  useEffect(() => {
+    if (!authUserId) {
+      setEntries([]);
+      setPressSources(DEFAULT_PRESS_SOURCES);
+      setDetailEntryId(null);
+      setEditingEntry(null);
+      setShowSettings(false);
+      setLoading(false);
+      return;
+    }
+
     let mounted = true;
-    async function init() {
+    setLoading(true);
+
+    async function loadUserWorkspace(userId: string) {
       try {
-        const [qasidLoaded, existing, savedDomains] = await Promise.all([
-          db.getMeta<boolean>('seeded_qasid4_v1'),
-          db.getAllEntries(),
-          db.getMeta<PressSource[]>('custom_press_sources'),
+        const [cloudEntries, cloudSources, localLegacy] = await Promise.all([
+          fetchCloudEntries(userId),
+          fetchCloudPressSources(userId),
+          db.getAllEntries().catch(() => [] as WordEntry[]),
         ]);
 
-        let all = existing;
-        if (!qasidLoaded) {
-          try {
-            const resp = await fetch(`${import.meta.env.BASE_URL}data/qasid4.json`);
-            if (resp.ok) {
-              const payload = await resp.json();
-              const rawList = Array.isArray(payload) ? payload : payload?.entries;
-              if (Array.isArray(rawList) && rawList.length > 0) {
-                const normalizedPack = rawList.map((item: Record<string, unknown>, idx: number) =>
-                  normalizeImportedEntry(item, idx)
-                );
-
-                // Keep user's custom entries (anything not a starter demo seed-*) & merge cleanly
-                const userCustomEntries = all.filter((e) => !e.id.startsWith('seed-'));
-                const existingIds = new Set(userCustomEntries.map((e) => e.id));
-                const toInsert = normalizedPack.filter((e) => !existingIds.has(e.id));
-                const merged = [...userCustomEntries, ...toInsert];
-
-                await db.replaceAllEntries(merged);
-                await db.setMeta('seeded_qasid4_v1', true);
-                await db.setMeta('seeded_v1', true);
-                all = merged;
-                if (mounted) {
-                  showToast(`Qasıd 4. Derece (${toInsert.length} kayıt) yüklendi.`);
-                }
-              }
-            }
-          } catch (packErr) {
-            console.error('Qasid 4 pack load error:', packErr);
-            if (all.length === 0) {
-              await db.putEntriesBatch(SEED_ENTRIES);
-              await db.setMeta('seeded_v1', true);
-              all = SEED_ENTRIES;
-            }
-          }
-        }
-
-        if (mounted) {
-          // Enforce strict UI-only tags & strip ALL unit/section/domain tags from stored IndexedDB entries
-          const cleanedV4 = await db.getMeta<boolean>('reset_tags_strict_v4');
-          if (!cleanedV4 && all.length > 0) {
-            const cleanedAll = all.map((entry) => {
-              // Rescue any Kıssa-i Mesel / Tabirler / Kalıplar that may have lived only in domainTags before
-              const combinedSource = [
-                ...(entry.typeTags || []),
-                ...(entry.domainTags || []).filter((d) =>
-                  ['kıssa-i mesel', 'tabirler', 'kalıplar'].includes(d.trim().toLocaleLowerCase('tr-TR'))
-                ),
-              ];
-              return {
-                ...entry,
-                typeTags: normalizeTypeTags(combinedSource),
-                domainTags: [],
-              };
-            });
-            await db.putEntriesBatch(cleanedAll);
-            all = cleanedAll;
-            await db.setMeta('reset_tags_strict_v4', true);
-          }
-
-          // One-time 5-week (35-day) backward daily schedule distribution across all entries
-          const scheduled5w = await db.getMeta<boolean>('schedule_5weeks_v1');
-          if (!scheduled5w && all.length > 0) {
-            const distributed = distributeEntriesOverPastDays(all, 35, new Date());
-            await db.putEntriesBatch(distributed);
-            all = distributed;
-            await db.setMeta('schedule_5weeks_v1', true);
-            showToast(`${distributed.length} kayıt 5 haftalık (35 gün) günlük akışa dağıtıldı.`);
-          }
-
-          // One-time sample open-source Wikimedia photos for 5 concrete nouns
-          const samplePhotosApplied = await db.getMeta<boolean>('sample_noun_photos_v1');
-          if (!samplePhotosApplied && all.length > 0) {
-            let changedCount = 0;
-            const withPhotos = all.map((entry) => {
-              const sample = SAMPLE_NOUN_PHOTOS[entry.id];
-              if (sample && !entry.imageBlob && !entry.imageUrl) {
-                changedCount++;
-                return {
-                  ...entry,
-                  imageUrl: sample.imageUrl,
-                  imageCredit: sample.imageCredit,
-                };
-              }
-              return entry;
-            });
-            if (changedCount > 0) {
-              await db.putEntriesBatch(withPhotos);
-              all = withPhotos;
-            }
-            await db.setMeta('sample_noun_photos_v1', true);
-          }
-
-          // One-time showcase illustrated noun cards on the top 3 recent days
-          const topSamplesApplied = await db.getMeta<boolean>('sample_top_nouns_v1');
-          if (!topSamplesApplied) {
-            const existingIds = new Set(all.map((e) => e.id));
-            const toAdd = SAMPLE_TOP_ILLUSTRATED_ENTRIES.filter((e) => !existingIds.has(e.id));
-            if (toAdd.length > 0) {
-              await db.putEntriesBatch(toAdd);
-              all = [...toAdd, ...all];
-            }
-            await db.setMeta('sample_top_nouns_v1', true);
-          }
-
-          setEntries([...all].sort((a, b) => b.createdAt - a.createdAt));
-          if (Array.isArray(savedDomains) && savedDomains.length > 0) {
-            setPressSources([...DEFAULT_PRESS_SOURCES, ...savedDomains]);
-          }
-          setLoading(false);
-        }
+        if (!mounted) return;
+        setEntries([...cloudEntries].sort((a, b) => b.createdAt - a.createdAt));
+        setPressSources([...DEFAULT_PRESS_SOURCES, ...cloudSources]);
+        setLegacyLocalCount(localLegacy.length);
+        setLoading(false);
       } catch (err) {
-        console.error('IndexedDB init error:', err);
+        console.error('Cloud load error:', err);
         if (mounted) {
-          setEntries(SEED_ENTRIES);
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Bulut veritabanı okunamadı. Supabase SQL şemasının kurulu olduğundan emin olun.'
+          );
+          setEntries([]);
           setLoading(false);
         }
       }
     }
-    init();
+
+    loadUserWorkspace(authUserId);
     return () => {
       mounted = false;
     };
-  }, [showToast]);
+  }, [authUserId, showToast]);
 
   // Global ESC key to close top-most modal cleanly
   useEffect(() => {
@@ -313,48 +287,73 @@ export default function App() {
 
   const handleSaveEntry = useCallback(
     async (entry: WordEntry) => {
+      if (!authUserId) {
+        throw new Error('Oturum bulunamadı. Lütfen tekrar giriş yapın.');
+      }
+      try {
+        const saved = await upsertCloudEntry(authUserId, {
+          ...entry,
+          wordPlain: stripHarakat(entry.word),
+        });
+        setEntries((prev) => {
+          const exists = prev.some((e) => e.id === saved.id);
+          const next = exists
+            ? prev.map((e) => (e.id === saved.id ? saved : e))
+            : [saved, ...prev];
+          return next.sort((a, b) => b.createdAt - a.createdAt);
+        });
+        setEditingEntry(null);
+        showToast('Kayıt hesabına kaydedildi.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Kayıt buluta yazılamadı.';
+        showToast(msg);
+        throw err instanceof Error ? err : new Error(msg);
+      }
+    },
+    [authUserId, showToast]
+  );
+
+  const handleUpdateEntrySilent = useCallback(
+    async (entry: WordEntry) => {
+      if (!authUser) return;
       const normalized: WordEntry = {
         ...entry,
         wordPlain: stripHarakat(entry.word),
       };
-      await db.putEntry(normalized);
-      setEntries((prev) => {
-        const exists = prev.some((e) => e.id === normalized.id);
-        const next = exists
-          ? prev.map((e) => (e.id === normalized.id ? normalized : e))
-          : [normalized, ...prev];
-        return next.sort((a, b) => b.createdAt - a.createdAt);
-      });
-      setEditingEntry(null);
-      showToast('Kayıt veritabanına işlendi.');
+      setEntries((prev) => prev.map((e) => (e.id === normalized.id ? normalized : e)));
+      try {
+        const saved = await upsertCloudEntry(authUser.id, normalized);
+        setEntries((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız.');
+      }
     },
-    [showToast]
+    [authUser, showToast]
   );
-
-  const handleUpdateEntrySilent = useCallback(async (entry: WordEntry) => {
-    const normalized: WordEntry = {
-      ...entry,
-      wordPlain: stripHarakat(entry.word),
-    };
-    await db.putEntry(normalized);
-    setEntries((prev) => prev.map((e) => (e.id === normalized.id ? normalized : e)));
-  }, []);
 
   const handleDeleteEntry = useCallback(
     (id: string) => {
+      if (!authUser) return;
+      const target = entries.find((e) => e.id === id);
+      if (!target) return;
       setConfirmState({
         message:
           'Bu kelime kaydını ve bağlı tüm basın örneklerini kalıcı olarak silmek istiyor musunuz?',
         onConfirm: async () => {
-          await db.deleteEntry(id);
-          setEntries((prev) => prev.filter((e) => e.id !== id));
-          setDetailEntryId((curr) => (curr === id ? null : curr));
-          setConfirmState(null);
-          showToast('Kayıt silindi.');
+          try {
+            await deleteCloudEntry(authUser.id, target);
+            setEntries((prev) => prev.filter((e) => e.id !== id));
+            setDetailEntryId((curr) => (curr === id ? null : curr));
+            setConfirmState(null);
+            showToast('Kayıt hesabınızdan silindi.');
+          } catch (err) {
+            setConfirmState(null);
+            showToast(err instanceof Error ? err.message : 'Kayıt silinemedi.');
+          }
         },
       });
     },
-    [showToast]
+    [authUser, entries, showToast]
   );
 
   // Deferred Search & Tag Filter (keeps typing 60fps even with large archives)
@@ -454,24 +453,100 @@ export default function App() {
 
   const handleUpdateCustomSources = useCallback(
     async (customList: PressSource[]) => {
-      await db.setMeta('custom_press_sources', customList);
+      if (!authUser) return;
+      await saveCloudPressSources(authUser.id, customList);
       setPressSources([...DEFAULT_PRESS_SOURCES, ...customList]);
-      showToast('Basın kaynakları güncellendi.');
+      showToast('Basın kaynakları hesabına kaydedildi.');
     },
-    [showToast]
+    [authUser, showToast]
   );
 
   const handleImportEntries = useCallback(
     async (imported: WordEntry[]) => {
-      await db.replaceAllEntries(imported);
-      setEntries([...imported].sort((a, b) => b.createdAt - a.createdAt));
-      showToast(`${imported.length} kayıt başarıyla içe aktarıldı.`);
+      if (!authUser) return;
+      try {
+        const saved = await upsertCloudEntriesBatch(authUser.id, imported);
+        const existingMap = new Map(entries.map((e) => [e.id, e]));
+        for (const s of saved) existingMap.set(s.id, s);
+        const merged = Array.from(existingMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+        setEntries(merged);
+        showToast(`${saved.length} kayıt hesabınıza başarıyla aktarıldı.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'İçe aktarma başarısız.');
+      }
     },
-    [showToast]
+    [authUser, entries, showToast]
   );
+
+  const handleMigrateLegacyLocal = useCallback(async () => {
+    if (!authUser) return;
+    try {
+      const localEntries = await db.getAllEntries();
+      if (localEntries.length === 0) {
+        setLegacyLocalCount(0);
+        return;
+      }
+      const saved = await upsertCloudEntriesBatch(authUser.id, localEntries);
+      const existingMap = new Map(entries.map((e) => [e.id, e]));
+      for (const s of saved) existingMap.set(s.id, s);
+      setEntries(Array.from(existingMap.values()).sort((a, b) => b.createdAt - a.createdAt));
+      setLegacyLocalCount(0);
+      showToast(`${saved.length} eski yerel kayıt bulut hesabınıza aktarıldı.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Yerel kayıt aktarımı başarısız.');
+    }
+  }, [authUser, entries, showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    const sb = getSupabaseClient();
+    if (sb) {
+      await sb.auth.signOut();
+    }
+    setAuthUser(null);
+    setEntries([]);
+    setShowSettings(false);
+    setDetailEntryId(null);
+    setEditingEntry(null);
+    showToast('Hesaptan çıkış yapıldı.');
+  }, [showToast]);
+
+  if (authChecking) {
+    return (
+      <>
+        {showIntro && <IntroSplash onDone={handleIntroDone} />}
+        <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex items-center justify-center">
+          <div className="text-center space-y-4 flex flex-col items-center">
+            <KuficLogo variant="static" size={64} />
+            <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
+              OTURUM KONTROL EDİLİYOR...
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <>
+        {showIntro && <IntroSplash onDone={handleIntroDone} />}
+        <AuthGateView
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onAuthSuccess={() => setAuthRevision((r) => r + 1)}
+        />
+      </>
+    );
+  }
+
+  const userDisplayName =
+    typeof authUser.user_metadata?.full_name === 'string'
+      ? authUser.user_metadata.full_name
+      : undefined;
 
   return (
     <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white">
+      {showIntro && <IntroSplash onDone={handleIntroDone} />}
       {/* TOP BAR (ZURICH GALLERY SWISS MASTHEAD) */}
       <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
         <div className="h-[3px] w-full flex">
@@ -484,23 +559,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('daily')}
-              className="flex items-center gap-3 text-left group min-h-[44px]"
+              className="flex items-center gap-2.5 text-left group min-h-[44px]"
               aria-label="Kelimat Ana Sayfa"
             >
-              <span className="inline-flex items-stretch h-7 shrink-0">
-                <span className="w-[6px] bg-[var(--accent)]" />
-                <span className="w-[3px] bg-[var(--signal-red)]" />
-              </span>
-              <span className="flex items-baseline gap-2">
-                <span className="font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]">
-                  KELİMAT
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:inline font-arabic text-base text-[var(--text-muted)] group-hover:text-[var(--accent-text)] transition-colors leading-none"
-                >
-                  كلمات
-                </span>
+              <KuficLogo variant="interactive" size={32} className="shrink-0" />
+              <span className="font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]">
+                KELİMAT
               </span>
             </button>
 
@@ -634,10 +698,20 @@ export default function App() {
                 type="button"
                 onClick={() => setShowSettings(true)}
                 className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title="YZ / Yedekleme / Kaynaklar"
-                aria-label="YZ, Yedekleme ve Basın Kaynakları"
+                title="Hesap / YZ / Yedekleme / Kaynaklar"
+                aria-label="Hesap, YZ, Yedekleme ve Basın Kaynakları"
               >
                 <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="h-9 w-9 hover:bg-[var(--signal-red-soft)] text-[var(--text-secondary)] hover:text-[var(--signal-red)] flex items-center justify-center transition-colors"
+                title={`Çıkış Yap (${authUser.email || ''})`}
+                aria-label="Hesaptan çıkış yap"
+              >
+                <LogOut className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -657,6 +731,7 @@ export default function App() {
             hasActiveSearch={Boolean(deferredSearch.trim())}
             onSelectEntry={setDetailEntryId}
             onEditEntry={setEditingEntry}
+            onCreateNew={() => setEditingEntry('new')}
           />
         ) : activeTab === 'tags' ? (
           <TagsView
@@ -758,6 +833,7 @@ export default function App() {
 
         {editingEntry && (
           <EntryFormModal
+            key={editingEntry === 'new' ? 'new' : editingEntry.id}
             initialEntry={editingEntry === 'new' ? null : editingEntry}
             pressSources={pressSources}
             onClose={() => setEditingEntry(null)}
@@ -768,6 +844,11 @@ export default function App() {
 
         {showSettings && (
           <SettingsModal
+            userEmail={authUser.email || undefined}
+            userName={userDisplayName}
+            legacyLocalCount={legacyLocalCount}
+            onMigrateLegacyLocal={handleMigrateLegacyLocal}
+            onSignOut={handleSignOut}
             entries={entries}
             pressSources={pressSources}
             onUpdateEntry={handleUpdateEntrySilent}
@@ -837,7 +918,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-50 bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-2.5 text-xs font-mono-swiss border border-[var(--border-strong)] flex items-center gap-2"
+          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-[60] bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-2.5 text-xs font-mono-swiss border border-[var(--border-strong)] flex items-center gap-2"
         >
           <span className="w-2 h-2 bg-[var(--accent)]" />
           {toast}

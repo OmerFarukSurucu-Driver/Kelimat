@@ -338,8 +338,39 @@ function analyzeArabicMorphologyLocally(rawWord = ''): {
   const prepMatch = trimmed.match(/\s+(بـ|لـ|عن|على|في|إلى|من)\s*$/u);
   const explicitPrep = prepMatch ? prepMatch[1] : '';
 
-  // 1. Check curated high-frequency press verb table first
-  const cleanSingle = coreNorm.replace(/^ال/, '');
+  const tokens = coreNorm.split(/\s+/).filter(Boolean);
+  // Multi-word input: keep as-is unless explicit harf-i cerli verb
+  if (tokens.length > 1) {
+    return {
+      canonicalWord: trimmed,
+      root: '',
+      forms: '',
+      preposition: explicitPrep,
+      prepositionUsages: [],
+      typeTags: explicitPrep ? ['Harf-i Cerli Fiil'] : [],
+      domainTags: [],
+    };
+  }
+
+  // Definite nouns ("الـ..."), tanwin-marked nouns, or standalone "-ة" nouns without a verb preposition
+  // must NEVER be misclassified as verbs offline!
+  const hasDefiniteArticle = coreNorm.startsWith('ال') && coreNorm.length >= 4;
+  const hasTanwin = /[\u064B\u064C\u064D]/.test(trimmed);
+  const hasTaMarbuta = /ة[\u064B-\u065F]*$/.test(trimmed);
+  if (!explicitPrep && (hasDefiniteArticle || hasTanwin || hasTaMarbuta)) {
+    return {
+      canonicalWord: trimmed,
+      root: '',
+      forms: '',
+      preposition: '',
+      prepositionUsages: [],
+      typeTags: ['İsim'],
+      domainTags: [],
+    };
+  }
+
+  // 1. Check curated high-frequency press verb table
+  const cleanSingle = coreNorm;
   for (const item of KNOWN_ARABIC_VERBS) {
     if (item.matchStems.includes(cleanSingle)) {
       return {
@@ -353,20 +384,6 @@ function analyzeArabicMorphologyLocally(rawWord = ''): {
         domainTags: [], // Never force domain tags locally
       };
     }
-  }
-
-  const tokens = coreNorm.split(/\s+/).filter(Boolean);
-  // Multi-word input: keep as-is unless explicit harf-i cerli verb
-  if (tokens.length > 1) {
-    return {
-      canonicalWord: trimmed,
-      root: '',
-      forms: '',
-      preposition: explicitPrep,
-      prepositionUsages: [],
-      typeTags: explicitPrep ? ['Harf-i Cerli Fiil'] : [],
-      domainTags: [],
-    };
   }
 
   const w = cleanSingle;
@@ -1161,9 +1178,20 @@ async function callGeminiEnrich(params: {
   typeTags?: string[];
   domains: string[];
   onlyContexts?: boolean;
+  reanalyze?: boolean;
   preFetchedContexts: PressResult[];
 }) {
-  const { apiKey, model, word, meaning, forms, typeTags: inputTypeTags = [], domains, preFetchedContexts } = params;
+  const {
+    apiKey,
+    model,
+    word,
+    meaning,
+    forms,
+    typeTags: inputTypeTags = [],
+    domains,
+    reanalyze = false,
+    preFetchedContexts,
+  } = params;
   const classification = classifyArabicEntry(word, inputTypeTags);
   const entryKind = classification.kind;
   const needSearchGrounding = entryKind !== 'dua' && preFetchedContexts.length < 2;
@@ -1174,12 +1202,13 @@ async function callGeminiEnrich(params: {
   const prompt = buildUnifiedLexiconPrompt({
     word,
     meaning,
-    forms: entryKind === 'single' ? forms : '',
+    forms: entryKind === 'single' && !reanalyze ? forms : '',
     classification,
     preferredDomains,
     preFetchedContexts,
     allowedTypeTags: TYPE_TAGS,
     allowWebSearch: needSearchGrounding,
+    reanalyze,
   });
 
   const modelsToTry = await discoverLiveFlashModels(apiKey, model);
@@ -1429,12 +1458,40 @@ async function callGeminiEnrich(params: {
     };
   });
 
-  const typeTags = Array.isArray(parsed.typeTags)
-    ? parsed.typeTags.filter((t: unknown): t is string => typeof t === 'string' && TYPE_TAGS.includes(t))
+  let typeTags = Array.isArray(parsed.typeTags)
+    ? Array.from(
+        new Set(
+          parsed.typeTags.filter(
+            (t: unknown): t is string => typeof t === 'string' && TYPE_TAGS.includes(t)
+          )
+        )
+      )
     : [];
+  const rawFormsOut = String((parsed.morphology as any)?.forms || '').trim();
+  // Hard grammatical safeguard: a definite "الـ..." word is NEVER a verb!
+  if (classification.isDefiniteNoun) {
+    typeTags = typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+    if (typeTags.length === 0) typeTags = ['İsim'];
+  }
+  // Resolve contradictory Fiil + İsim tags on single words based on actual morphology forms
+  if (entryKind === 'single' && typeTags.includes('Fiil') && typeTags.includes('İsim')) {
+    const looksLikeNounForms = /ج\./.test(rawFormsOut);
+    typeTags = looksLikeNounForms
+      ? typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
+      : typeTags.filter((t) => t !== 'İsim');
+  }
+  const isNounOrAdjOnly =
+    entryKind === 'single' &&
+    !typeTags.includes('Fiil') &&
+    (typeTags.includes('İsim') || typeTags.includes('Sıfat') || typeTags.includes('Zarf'));
+  if (isNounOrAdjOnly) {
+    typeTags = typeTags.filter((t) => t !== 'Harf-i Cerli Fiil');
+  }
   const domainTags: string[] = [];
 
-  const prepositionUsages: PrepositionUsage[] = Array.isArray(parsed.prepositionUsages)
+  const prepositionUsages: PrepositionUsage[] = isNounOrAdjOnly
+    ? []
+    : Array.isArray(parsed.prepositionUsages)
     ? parsed.prepositionUsages
         .filter((u: any) => u && typeof u.preposition === 'string' && u.preposition.trim())
         .map((u: any) => ({
@@ -1443,9 +1500,10 @@ async function callGeminiEnrich(params: {
         }))
     : [];
 
-  const morphPrep =
-    String((parsed.morphology as any)?.preposition || '').trim() ||
-    prepositionUsages.map((u) => u.preposition).join(' / ');
+  const morphPrep = isNounOrAdjOnly
+    ? ''
+    : String((parsed.morphology as any)?.preposition || '').trim() ||
+      prepositionUsages.map((u) => u.preposition).join(' / ');
 
   return {
     canonicalWord,
@@ -1769,6 +1827,7 @@ export function kelimatApiPlugin(): Plugin {
               : [];
             const domains: string[] = Array.isArray(body.domains) ? body.domains : [];
             const onlyContexts = Boolean(body.onlyContexts);
+            const forceRefresh = Boolean(body.forceRefresh);
             const apiKey = String(body.apiKey || process.env.GEMINI_API_KEY || '').trim();
             const model = String(body.model || 'gemini-2.5-flash').trim();
 
@@ -1778,20 +1837,26 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
-            const entryClass = classifyArabicEntry(word, typeTags);
+            // When re-analyzing/correcting, ignore old single-word POS tags (Fiil/İsim/Sıfat/Zarf)
+            // so wrong previous tags never bias classification or Gemini!
+            const MULTI_WORD_HINT_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
+            const effectiveTypeTags = forceRefresh
+              ? typeTags.filter((t) => MULTI_WORD_HINT_TAGS.has(t))
+              : typeTags;
+
+            const entryClass = classifyArabicEntry(word, effectiveTypeTags);
             const contextStyle = entryClass.kind;
 
-            // Serve cached AI/press enrichment immediately (saves latency + daily AI quota!)
+            // Serve cached AI/press enrichment unless user explicitly requested a fresh re-analysis (forceRefresh)
             const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
-            const cachedEnrich = getCached(aiEnrichCache, enrichCacheKey);
+            const cachedEnrich = forceRefresh ? null : getCached(aiEnrichCache, enrichCacheKey);
             if (cachedEnrich) {
               res.statusCode = 200;
               res.end(JSON.stringify({ ...cachedEnrich, quota: readDailyQuota() }));
               return;
             }
 
-            // 1. Run local Mazi + Root + Harf-i Cer normalizer ONLY for single-word entries
-            // NEVER let local morph reduce a Mesel / Kalıp / Tabir / Dua to a lone verb!
+            // 1. Run local Mazi + Root + Harf-i Cer normalizer ONLY for offline fallback / live press query hints
             const localMorph = entryClass.isMultiWord
               ? {
                   canonicalWord: word,
@@ -1806,10 +1871,9 @@ export function kelimatApiPlugin(): Plugin {
             const searchWord = entryClass.isMultiWord ? word : localMorph.canonicalWord || word;
             const combinedLocalForms = entryClass.isMultiWord
               ? ''
-              : [forms, word, localMorph.forms].filter(Boolean).join(' / ');
+              : [forceRefresh ? '' : forms, word, localMorph.forms].filter(Boolean).join(' / ');
 
             // 2. Priority 1: Live Arabic Press FIRST (except Dua/Nezaket)
-            // Uses strict multi-word quoted phrase queries for Mesel/Kalıp/Tabir (NEVER lone verbs!)
             const skipPressScrape = contextStyle === 'dua';
             const bodyContexts = skipPressScrape
               ? []
@@ -1817,7 +1881,7 @@ export function kelimatApiPlugin(): Plugin {
                   searchWord,
                   domains,
                   combinedLocalForms,
-                  typeTags
+                  effectiveTypeTags
                 );
 
             if (apiKey) {
@@ -1855,10 +1919,12 @@ export function kelimatApiPlugin(): Plugin {
                   model,
                   word,
                   meaning,
-                  forms: combinedLocalForms,
-                  typeTags,
+                  // NEVER poison Gemini with regex-guessed localMorph.forms or stale forms on re-analysis!
+                  forms: forceRefresh ? '' : forms,
+                  typeTags: effectiveTypeTags,
                   domains,
                   onlyContexts,
+                  reanalyze: forceRefresh,
                   preFetchedContexts: bodyContexts,
                 });
                 const quotaAfter = incrementDailyQuota();
