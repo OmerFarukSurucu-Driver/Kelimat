@@ -7,10 +7,11 @@ import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import {
   ANKI_LEARN_AHEAD_MS,
   calculateNextSRS,
-  formatRelativeTimeTR,
+  formatRelativeTime,
   getPreviewIntervals,
   normalizeSRS,
 } from '../utils/srs';
+import { useI18n } from '../i18n/I18nContext';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
 interface AnkiReviewViewProps {
@@ -97,13 +98,7 @@ function pickNextAnkiCard(
   return null;
 }
 
-const DAILY_LIMIT_OPTIONS = [
-  { value: 10, label: '10 / gün' },
-  { value: 20, label: '20 / gün' },
-  { value: 30, label: '30 / gün' },
-  { value: 50, label: '50 / gün' },
-  { value: 0, label: 'Sınırsız' },
-];
+const DAILY_LIMIT_VALUES = [10, 20, 30, 50, 0] as const;
 
 export default function AnkiReviewView({
   entries,
@@ -115,6 +110,7 @@ export default function AnkiReviewView({
   onUpdateEntry,
   onOpenLightbox,
 }: AnkiReviewViewProps) {
+  const { t, tTag, lang } = useI18n();
   const [scope, setScope] = useState<'due' | 'tag' | 'last7'>('due');
   const [scopeTag, setScopeTag] = useState('Fiil');
   const [direction, setDirection] = useState<'ar-tr' | 'tr-ar'>('ar-tr');
@@ -240,7 +236,7 @@ export default function AnkiReviewView({
         ...currentCard,
         srs: normalizeSRS(currentCard.srs),
       };
-      const { srs: nextSRS } = calculateNextSRS(prevSnapshot.srs, rating, now);
+      const { srs: nextSRS } = calculateNextSRS(prevSnapshot.srs, rating, now, lang);
       const updated: WordEntry = { ...currentCard, srs: nextSRS };
 
       // Does this card stay in the active session (intraday learning/relearning) or graduate out?
@@ -272,7 +268,7 @@ export default function AnkiReviewView({
         setRatingBusy(false);
       }
     },
-    [currentCard, ratingBusy, onUpdateEntry]
+    [currentCard, ratingBusy, onUpdateEntry, lang]
   );
 
   const handleUndo = useCallback(async () => {
@@ -334,40 +330,46 @@ export default function AnkiReviewView({
       <div className="max-w-2xl mx-auto">
         <div className="pb-6 mb-8 border-b border-[var(--border-strong)]">
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
-            Aralıklı Tekrar
+            {t('reviewTitle')}
           </h1>
         </div>
 
         <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse border-b border-[var(--border-subtle)]">
             <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">Yeni (Bugün)</div>
+              <div className="text-xs font-medium text-[var(--text-secondary)]">
+                {t('reviewNewToday')}
+              </div>
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--accent-text)] mt-1">
                 {String(dueStats.newCount).padStart(2, '0')}
               </div>
               {dueStats.totalNewCount > dueStats.newCount && (
                 <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
-                  toplam {dueStats.totalNewCount}
+                  {t('reviewTotalNew', { count: dueStats.totalNewCount })}
                 </div>
               )}
             </div>
             <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">Öğreniliyor</div>
+              <div className="text-xs font-medium text-[var(--text-secondary)]">
+                {t('reviewLearning')}
+              </div>
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--signal-red)] mt-1">
                 {String(dueStats.learningCount).padStart(2, '0')}
               </div>
               <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
-                1dk / 10dk adım
+                {t('reviewLearningSteps')}
               </div>
             </div>
             <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">Tekrar</div>
+              <div className="text-xs font-medium text-[var(--text-secondary)]">
+                {t('reviewDue')}
+              </div>
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] mt-1">
                 {String(dueStats.reviewCount).padStart(2, '0')}
               </div>
               {dueStats.totalDue === 0 && dueStats.nextDueAt && (
                 <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
-                  sonraki: {formatRelativeTimeTR(dueStats.nextDueAt)}
+                  {t('reviewNextCard', { time: formatRelativeTime(dueStats.nextDueAt, lang) })}
                 </div>
               )}
             </div>
@@ -376,21 +378,21 @@ export default function AnkiReviewView({
           <div className="p-6 space-y-6">
             <div>
               <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                ÇALIŞMA KAPSAMI
+                {t('reviewScope')}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'due', label: `Bugün Vadesi Gelenler (${dueStats.totalDue})` },
-                    { id: 'tag', label: 'Etikete Göre Çalış' },
-                    { id: 'last7', label: 'Son 7 Gün' },
+                    { id: 'due', label: t('reviewScopeDue', { count: dueStats.totalDue }) },
+                    { id: 'tag', label: t('reviewScopeTag') },
+                    { id: 'last7', label: t('reviewScopeLast7') },
                   ] as const
                 ).map((opt) => (
                   <button
                     type="button"
                     key={opt.id}
                     onClick={() => setScope(opt.id)}
-                    className={`px-3 py-2.5 text-xs font-medium border text-left transition-colors ${
+                    className={`px-3 py-2.5 text-xs font-medium border text-start transition-colors ${
                       scope === opt.id
                         ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
@@ -410,7 +412,7 @@ export default function AnkiReviewView({
                   >
                     {availableTags.map(({ tag, count }) => (
                       <option key={tag} value={tag}>
-                        {tag} ({count} kart)
+                        {t('reviewTagOption', { tag: tTag(tag), count })}
                       </option>
                     ))}
                   </select>
@@ -421,7 +423,7 @@ export default function AnkiReviewView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                  ÇALIŞMA YÖNÜ
+                  {t('reviewDirection')}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -433,7 +435,8 @@ export default function AnkiReviewView({
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    AR <ArrowRightLeft className="w-3 h-3" aria-hidden="true" /> TR
+                    {t('reviewDirArToUi')} <ArrowRightLeft className="w-3 h-3" aria-hidden="true" />{' '}
+                    {t('reviewDirUiToAr')}
                   </button>
                   <button
                     type="button"
@@ -444,24 +447,25 @@ export default function AnkiReviewView({
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    TR <ArrowRightLeft className="w-3 h-3" aria-hidden="true" /> AR
+                    {t('reviewDirUiToAr')} <ArrowRightLeft className="w-3 h-3" aria-hidden="true" />{' '}
+                    {t('reviewDirArToUi')}
                   </button>
                 </div>
               </div>
 
               <div>
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                  GÜNLÜK YENİ KART LİMİTİ
+                  {t('reviewDailyLimit')}
                 </div>
                 <select
                   value={dailyNewLimit}
                   onChange={(e) => onChangeDailyNewLimit(Number(e.target.value))}
-                  aria-label="Günlük yeni kart limiti"
+                  aria-label={t('reviewDailyLimit')}
                   className="w-full px-3 py-2.5 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 >
-                  {DAILY_LIMIT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                  {DAILY_LIMIT_VALUES.map((val) => (
+                    <option key={val} value={val}>
+                      {val === 0 ? t('reviewUnlimited') : t('reviewPerDay', { count: val })}
                     </option>
                   ))}
                 </select>
@@ -473,7 +477,7 @@ export default function AnkiReviewView({
               onClick={startSession}
               className="w-full py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold uppercase tracking-widest transition-colors"
             >
-              Tekrar Oturumunu Başlat
+              {t('reviewStartSession')}
             </button>
 
             {/* Quiet, Opt-in Study Reminder Control */}
@@ -484,7 +488,7 @@ export default function AnkiReviewView({
                 ) : (
                   <BellOff className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                 )}
-                Sakin Tekrar Daveti
+                {t('reviewQuietInvite')}
               </div>
               {notifSupported && (
                 <button
@@ -496,13 +500,13 @@ export default function AnkiReviewView({
                       : 'bg-[var(--bg-app)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {reminderEnabled ? 'Bildirim Açık' : 'Sessiz Bildirim Aç'}
+                  {reminderEnabled ? t('reviewNotifOn') : t('reviewNotifOff')}
                 </button>
               )}
             </div>
 
             <div className="text-center font-mono-swiss text-[11px] text-[var(--text-secondary)]">
-              KISAYOLLAR: [BOŞLUK] CEVAP • [1-4] PUANLA • [CTRL+Z] GERİ AL
+              {t('reviewShortcuts')}
             </div>
           </div>
         </div>
@@ -514,17 +518,17 @@ export default function AnkiReviewView({
     return (
       <div className="max-w-xl mx-auto border border-[var(--border-strong)] p-10 text-center bg-[var(--bg-elevated)]">
         <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--accent-text)] mb-2 font-semibold">
-          OTURUM TAMAMLANDI
+          {t('reviewSessionDone')}
         </div>
         <h3 className="text-xl font-bold mb-2">
           {sessionDoneCount > 0
-            ? `${sessionDoneCount} kart başarıyla tamamlandı.`
-            : 'Seçili kapsamda bekleyen kart bulunmuyor.'}
+            ? t('reviewDoneSummary', { count: sessionDoneCount })
+            : t('reviewEmptyPool')}
         </h3>
         <p className="text-xs text-[var(--text-secondary)] mb-6">
           {dueStats.nextDueAt
-            ? `Kelimat bir sonraki tekrarları planladı (en yakın kart: ${formatRelativeTimeTR(dueStats.nextDueAt)}).`
-            : 'Kelimat bir sonraki tekrar tarihlerinizi güncelledi.'}
+            ? t('reviewScheduledNext', { time: formatRelativeTime(dueStats.nextDueAt, lang) })
+            : t('reviewScheduledGeneric')}
         </p>
         <div className="flex items-center justify-center gap-2">
           {undoStack.length > 0 && (
@@ -534,7 +538,7 @@ export default function AnkiReviewView({
               className="px-4 py-2.5 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Son Kartı Geri Al
+              {t('reviewUndoLast')}
             </button>
           )}
           <button
@@ -542,7 +546,7 @@ export default function AnkiReviewView({
             onClick={() => setSessionCards(null)}
             className="px-5 py-2.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] text-xs font-semibold uppercase tracking-wider"
           >
-            Tekrar Menüsüne Dön
+            {t('reviewBackToMenu')}
           </button>
         </div>
       </div>
@@ -551,7 +555,7 @@ export default function AnkiReviewView({
 
   const cardSrs = normalizeSRS(currentCard.srs);
   const currentBucket = getCardBucket(currentCard);
-  const intervals = getPreviewIntervals(cardSrs, nowTick);
+  const intervals = getPreviewIntervals(cardSrs, nowTick, lang);
   const firstCtx = (currentCard.contexts || [])[0];
   const learnAheadMins = isLearnAhead
     ? Math.max(1, Math.ceil((cardSrs.nextReview - nowTick) / 60_000))
@@ -567,7 +571,7 @@ export default function AnkiReviewView({
             onClick={() => setSessionCards(null)}
             className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase"
           >
-            ← Bitir
+            {t('reviewFinish')}
           </button>
           {undoStack.length > 0 && (
             <button
@@ -575,10 +579,10 @@ export default function AnkiReviewView({
               onClick={handleUndo}
               disabled={ratingBusy}
               className="text-[var(--text-secondary)] hover:text-[var(--accent-text)] inline-flex items-center gap-1 uppercase disabled:opacity-40"
-              title="Son puanlamayı geri al (Ctrl+Z)"
+              title={t('reviewUndoTitle')}
             >
               <RotateCcw className="w-3 h-3" aria-hidden="true" />
-              Geri Al
+              {t('reviewUndo')}
             </button>
           )}
         </div>
@@ -586,7 +590,7 @@ export default function AnkiReviewView({
         {/* Anki's signature 3 numbers: Blue (New) • Red (Learning) • Ink (Review) */}
         <div className="flex items-center gap-3">
           <span
-            title="Yeni kartlar"
+            title={t('reviewBucketNewTitle')}
             className={`font-semibold text-[var(--accent-text)] ${
               currentBucket === 'new' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
             }`}
@@ -594,7 +598,7 @@ export default function AnkiReviewView({
             {sessionBucketCounts.newRem}
           </span>
           <span
-            title="Öğrenme / Yeniden öğrenme adımları"
+            title={t('reviewBucketLearningTitle')}
             className={`font-semibold text-[var(--signal-red)] ${
               currentBucket === 'learning' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
             }`}
@@ -602,7 +606,7 @@ export default function AnkiReviewView({
             {sessionBucketCounts.learningRem}
           </span>
           <span
-            title="Tekrar kartları"
+            title={t('reviewBucketReviewTitle')}
             className={`font-semibold text-[var(--text-primary)] ${
               currentBucket === 'review' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
             }`}
@@ -610,7 +614,9 @@ export default function AnkiReviewView({
             {sessionBucketCounts.reviewRem}
           </span>
           <span className="text-[var(--text-muted)]">|</span>
-          <span className="text-[var(--text-secondary)]">BİTEN: {sessionDoneCount}</span>
+          <span className="text-[var(--text-secondary)]">
+            {t('reviewDoneCount', { count: sessionDoneCount })}
+          </span>
         </div>
       </div>
 
@@ -620,21 +626,21 @@ export default function AnkiReviewView({
             {isLearnAhead && (
               <span className="inline-flex items-center gap-1 font-mono-swiss text-[10px] uppercase px-2 py-0.5 border border-[var(--signal-red)] text-[var(--signal-red)]">
                 <Clock className="w-3 h-3" aria-hidden="true" />
-                {learnAheadMins} dk erken öğrenme
+                {t('reviewLearnAhead', { mins: learnAheadMins })}
               </span>
             )}
-            {(currentCard.typeTags || []).map((t) => (
+            {(currentCard.typeTags || []).map((tag) => (
               <span
-                key={t}
+                key={tag}
                 className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)]"
               >
-                {t}
+                {tTag(tag)}
               </span>
             ))}
           </div>
 
           {direction === 'ar-tr' ? (
-            <div className="font-arabic text-5xl sm:text-6xl font-bold text-[var(--text-primary)] mb-4">
+            <div dir="rtl" className="font-arabic text-5xl sm:text-6xl font-bold text-[var(--text-primary)] mb-4">
               {currentCard.word}
             </div>
           ) : (
@@ -658,14 +664,14 @@ export default function AnkiReviewView({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono-swiss uppercase border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
                   <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                  Bağlam İpucu Göster
+                  {t('reviewShowHint')}
                 </button>
               ) : (
                 <div className="mt-4 p-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-right">
-                  <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1 text-left uppercase">
-                    İPUCU • {firstCtx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
+                  <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1 text-start uppercase">
+                    {t('reviewHintPrefix')} • {firstCtx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
                   </div>
-                  <p className="font-arabic text-xl text-[var(--text-primary)]">
+                  <p dir="rtl" className="font-arabic text-xl text-[var(--text-primary)]">
                     {maskArabicSentence(
                       firstCtx.sentence,
                       currentCard.word,
@@ -687,7 +693,7 @@ export default function AnkiReviewView({
                     {currentCard.meaning}
                   </div>
                 ) : (
-                  <div className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
+                  <div dir="rtl" className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
                     {currentCard.word}
                   </div>
                 )}
@@ -703,27 +709,31 @@ export default function AnkiReviewView({
                   {currentCard.morphology?.root && (
                     <div>
                       <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        KÖK:{' '}
+                        {t('reviewRootLabel')}{' '}
                       </span>
-                      <span className="font-arabic text-base">{currentCard.morphology.root}</span>
+                      <span dir="rtl" className="font-arabic text-base">
+                        {currentCard.morphology.root}
+                      </span>
                     </div>
                   )}
                   {currentCard.morphology?.forms && (
                     <div>
                       <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        ÇEKİM:{' '}
+                        {t('reviewFormsLabel')}{' '}
                       </span>
-                      <span className="font-arabic text-base">{currentCard.morphology.forms}</span>
+                      <span dir="rtl" className="font-arabic text-base">
+                        {currentCard.morphology.forms}
+                      </span>
                     </div>
                   )}
                 </div>
-                <div className="sm:text-right space-y-1">
+                <div className="sm:text-end space-y-1">
                   {currentCard.synonyms?.length > 0 && (
                     <div>
                       <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
                         ≈ المرادف:{' '}
                       </span>
-                      <span className="font-arabic text-base">
+                      <span dir="rtl" className="font-arabic text-base">
                         {currentCard.synonyms.join('، ')}
                       </span>
                     </div>
@@ -733,7 +743,7 @@ export default function AnkiReviewView({
                       <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
                         ≠ الضد:{' '}
                       </span>
-                      <span className="font-arabic text-base text-[var(--text-secondary)]">
+                      <span dir="rtl" className="font-arabic text-base text-[var(--text-secondary)]">
                         {currentCard.antonyms.join('، ')}
                       </span>
                     </div>
@@ -756,13 +766,16 @@ export default function AnkiReviewView({
               {currentCard.prepositionUsages && currentCard.prepositionUsages.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                    HARF-İ CER ANLAMLARI
+                    {t('reviewPrepMeanings')}
                   </div>
                   <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                     {currentCard.prepositionUsages.map((u, idx) => (
                       <div key={idx} className="px-3 py-1.5 flex items-baseline justify-between gap-3">
                         <span className="text-xs text-[var(--text-primary)]">{u.meaning}</span>
-                        <span className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0">
+                        <span
+                          dir="rtl"
+                          className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0"
+                        >
                           {u.preposition}
                         </span>
                       </div>
@@ -785,10 +798,11 @@ export default function AnkiReviewView({
                         className="bg-[var(--bg-elevated)] p-3 border border-[var(--border-subtle)]"
                       >
                         <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1">
-                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()} {ctx.category ? `• ${ctx.category}` : ''}
+                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}{' '}
+                          {ctx.category ? `• ${ctx.category}` : ''}
                         </div>
                         {isPredominantlyArabic(ctx.sentence) ? (
-                          <p className="font-arabic text-lg text-[var(--text-primary)]">
+                          <p dir="rtl" className="font-arabic text-lg text-[var(--text-primary)]">
                             {segs.map((s, i) =>
                               s.match ? (
                                 <mark
@@ -814,7 +828,7 @@ export default function AnkiReviewView({
               )}
             </div>
 
-            <div className="grid grid-cols-4 divide-x divide-[var(--border-strong)] border-t-2 border-[var(--border-strong)]">
+            <div className="grid grid-cols-4 divide-x divide-[var(--border-strong)] rtl:divide-x-reverse border-t-2 border-[var(--border-strong)]">
               <button
                 type="button"
                 disabled={ratingBusy}
@@ -824,7 +838,7 @@ export default function AnkiReviewView({
                 <div className="font-mono-swiss text-[11px] text-[var(--signal-red)] group-hover:text-white font-semibold">
                   {intervals.again}
                 </div>
-                <div className="text-xs font-bold uppercase mt-0.5">1 Tekrar</div>
+                <div className="text-xs font-bold uppercase mt-0.5">{t('reviewRateAgain')}</div>
               </button>
               <button
                 type="button"
@@ -835,7 +849,7 @@ export default function AnkiReviewView({
                 <div className="font-mono-swiss text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-on-ink)] font-semibold">
                   {intervals.hard}
                 </div>
-                <div className="text-xs font-bold uppercase mt-0.5">2 Zor</div>
+                <div className="text-xs font-bold uppercase mt-0.5">{t('reviewRateHard')}</div>
               </button>
               <button
                 type="button"
@@ -846,7 +860,7 @@ export default function AnkiReviewView({
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.good}
                 </div>
-                <div className="text-xs font-bold uppercase mt-0.5">3 İyi</div>
+                <div className="text-xs font-bold uppercase mt-0.5">{t('reviewRateGood')}</div>
               </button>
               <button
                 type="button"
@@ -857,7 +871,7 @@ export default function AnkiReviewView({
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.easy}
                 </div>
-                <div className="text-xs font-bold uppercase mt-0.5">4 Kolay</div>
+                <div className="text-xs font-bold uppercase mt-0.5">{t('reviewRateEasy')}</div>
               </button>
             </div>
           </div>
@@ -868,7 +882,7 @@ export default function AnkiReviewView({
               onClick={() => setFlipped(true)}
               className="w-full py-3.5 min-h-[48px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold uppercase tracking-widest transition-colors"
             >
-              Cevabı Göster (Boşluk)
+              {t('reviewShowAnswer')}
             </button>
           </div>
         )}

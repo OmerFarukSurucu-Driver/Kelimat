@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { WordEntry } from '../types/kelimat';
+import { useI18n } from '../i18n/I18nContext';
 import { WordListRow } from './DailyFlowView';
 
 interface TagsViewProps {
@@ -24,6 +25,7 @@ export const TagsView = React.memo(function TagsView({
   onSelectEntry,
   onEditEntry,
 }: TagsViewProps) {
+  const { t, tTag } = useI18n();
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
   const { typeTagList, tagCounts, untaggedCount } = useMemo(() => {
@@ -59,10 +61,10 @@ export const TagsView = React.memo(function TagsView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-6 mb-8 border-b border-[var(--border-strong)]">
         <div>
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
-            Etiketler
+            {t('tagsTitle')}
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)] font-mono-swiss">
-            {entries.length} kayıt gösteriliyor
+            {t('tagsShowing', { count: entries.length })}
           </p>
         </div>
 
@@ -72,7 +74,7 @@ export const TagsView = React.memo(function TagsView({
             onClick={onClearTags}
             className="h-9 px-3.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--accent-text)] transition-colors self-start sm:self-auto"
           >
-            Filtreyi temizle ({selectedTags.length})
+            {t('clearFilter', { count: selectedTags.length })}
           </button>
         )}
       </div>
@@ -97,7 +99,7 @@ export const TagsView = React.memo(function TagsView({
                     : 'bg-[var(--bg-app)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <span>{tag}</span>
+                <span>{tTag(tag)}</span>
                 <span
                   className={`font-mono-swiss text-[11px] ${
                     active ? 'text-white/80' : 'text-[var(--text-muted)]'
@@ -122,7 +124,7 @@ export const TagsView = React.memo(function TagsView({
                   : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
               }`}
             >
-              <span>Etiketsiz</span>
+              <span>{t('untagged')}</span>
               <span className="font-mono-swiss text-[11px]">{untaggedCount}</span>
             </button>
           )}
@@ -131,7 +133,7 @@ export const TagsView = React.memo(function TagsView({
 
       {entries.length === 0 ? (
         <div className="py-14 text-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-secondary)]">
-          Seçili etiketlere uyan kayıt bulunamadı.
+          {t('tagsEmpty')}
         </div>
       ) : (
         <>
@@ -153,14 +155,14 @@ export const TagsView = React.memo(function TagsView({
                 onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
                 className="px-4 py-2.5 text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
               >
-                {Math.min(PAGE_SIZE, remaining)} kayıt daha göster
+                {t('showMoreEntries', { count: Math.min(PAGE_SIZE, remaining) })}
               </button>
               <button
                 type="button"
                 onClick={() => setVisibleLimit(entries.length)}
                 className="px-4 py-2.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
               >
-                Tümünü göster ({entries.length})
+                {t('showAllEntries', { count: entries.length })}
               </button>
             </div>
           )}

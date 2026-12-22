@@ -23,6 +23,7 @@ import type { PrepositionUsage, PressContext, PressSource, WordEntry } from '../
 import { generateId, getTodayDateKey, stripHarakat } from '../utils/arabic';
 import { compressImageToBlob } from '../utils/db';
 import { createInitialSRS } from '../utils/srs';
+import { useI18n } from '../i18n/I18nContext';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
 interface EntryFormModalProps {
@@ -40,6 +41,7 @@ export default function EntryFormModal({
   onSave,
   showToast,
 }: EntryFormModalProps) {
+  const { t, tTag, lang } = useI18n();
   const [word, setWord] = useState(initialEntry?.word || '');
   const [meaning, setMeaning] = useState(initialEntry?.meaning || '');
   const [meaningTouched, setMeaningTouched] = useState(false);
@@ -129,7 +131,7 @@ export default function EntryFormModal({
       setRecSeconds(0);
       timerRef.current = setInterval(() => setRecSeconds((s) => s + 1), 1000);
     } catch {
-      setMediaError('Mikrofon izni alınamadı veya cihazda mikrofon bulunamadı.');
+      setMediaError(t('formMicError'));
     }
   };
 
@@ -154,7 +156,7 @@ export default function EntryFormModal({
       const compressed = await compressImageToBlob(file, 1200, 0.82);
       setImageBlob(compressed);
     } catch {
-      setMediaError('Fotoğraf işlenirken hata oluştu.');
+      setMediaError(t('formImgError'));
     }
   };
 
@@ -221,6 +223,7 @@ export default function EntryFormModal({
         domains: pressSources.map((s) => s.domain),
         onlyContexts: false,
         forceRefresh: true,
+        uiLang: lang,
       });
 
       const d = res.data;
@@ -283,24 +286,28 @@ export default function EntryFormModal({
       }
 
       const maziPrefix = normalizedChanged
-        ? `Biçim düzeltildi: "${typedWord}" → "${nextCanonical}". `
+        ? t('formNormalizedPrefix', { from: typedWord, to: nextCanonical })
         : '';
       if (res.warning) {
         setAiNotice(`${maziPrefix}${res.warning}`);
       } else {
         setAiNotice(
-          `${maziPrefix}${initialEntry ? 'Tür, kök, çekimler, harf-i cer ve eş/zıt anlamlılar tashih edildi' : 'Tür, kök, çekimler, harf-i cer çıkarıldı'} (${d.contexts?.length || 0} bağlam).`
+          `${maziPrefix}${
+            initialEntry
+              ? t('formNoticeCorrected', { count: d.contexts?.length || 0 })
+              : t('formNoticeAnalyzed', { count: d.contexts?.length || 0 })
+          }`
         );
       }
       showToast?.(
         initialEntry
-          ? 'Tashih tamamlandı — kontrol edip Değişiklikleri Kaydet’e basın.'
+          ? t('formToastCorrected')
           : normalizedChanged
-          ? `Biçim normalize edildi (${nextCanonical}) ve tahlil tamamlandı.`
-          : 'Morfoloji, harf-i cer ve basın taraması tamamlandı.'
+          ? t('formToastNormalized', { word: nextCanonical })
+          : t('formToastAnalyzed')
       );
     } catch (err: unknown) {
-      setAiNotice(err instanceof Error ? err.message : 'Tahlil servisine erişilemedi.');
+      setAiNotice(err instanceof Error ? err.message : t('formErrService'));
     } finally {
       setAiBusy(false);
     }
@@ -313,7 +320,7 @@ export default function EntryFormModal({
 
     let finalWord = word.trim();
     if (!finalWord) {
-      setSaveError('Lütfen Arapça kelime veya ifade alanını doldurun.');
+      setSaveError(t('formErrWordRequired'));
       return;
     }
 
@@ -340,7 +347,7 @@ export default function EntryFormModal({
 
     if (shouldAutoEnrich) {
       setAiBusy(true);
-      setAiNotice('Mazi hali, kök, harf-i cer anlamları ve güncel gazete gövde cümleleri çıkarılıyor...');
+      setAiNotice(t('formAutoEnrichNotice'));
       try {
         const res = await enrichWordWithAI({
           word: finalWord,
@@ -349,6 +356,7 @@ export default function EntryFormModal({
           typeTags: finalTypeTags,
           domains: pressSources.map((s) => s.domain),
           onlyContexts: false,
+          uiLang: lang,
         });
         const d = res.data;
         const nextCanonical = d.canonicalWord || d.vocalizedWord || '';
@@ -373,7 +381,7 @@ export default function EntryFormModal({
     }
 
     if (!finalMeaning) {
-      const msg = 'Lütfen Türkçe anlam girin veya Ayarlar’dan Gemini API anahtarı ekleyin.';
+      const msg = t('formErrMeaningRequired');
       setAiNotice(msg);
       setSaveError(msg);
       return;
@@ -413,7 +421,7 @@ export default function EntryFormModal({
     try {
       await onSave(entry);
     } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : 'Kayıt kaydedilemedi. Lütfen tekrar deneyin.');
+      setSaveError(err instanceof Error ? err.message : t('formErrSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -430,13 +438,13 @@ export default function EntryFormModal({
       >
         <div className="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between">
           <span className="font-mono-swiss text-xs font-semibold uppercase tracking-widest">
-            {initialEntry ? 'KAYDI DÜZENLE' : 'YENİ KELİME / İFADE KAYDI'}
+            {initialEntry ? t('formTitleEdit') : t('formTitleNew')}
           </span>
           <button
             type="button"
             onClick={onClose}
             className="p-1 border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
-            aria-label="Formu kapat"
+            aria-label={t('formCloseAria')}
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -446,7 +454,7 @@ export default function EntryFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                ARAPÇA KELİME / TABİR / MESEL *
+                {t('formWordLabel')}
               </label>
               <input
                 type="text"
@@ -454,13 +462,13 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={word}
                 onChange={(e) => setWord(e.target.value)}
-                placeholder="Örn: كَتَبَ veya يَكْتُبُ veya كِتَابَة"
+                placeholder={t('formWordPlaceholder')}
                 className="w-full px-3 py-2 font-arabic text-2xl border border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                KAYIT TARİHİ
+                {t('formDateLabel')}
               </label>
               <input
                 type="date"
@@ -477,7 +485,7 @@ export default function EntryFormModal({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono-swiss text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-text)] inline-flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    MAZİ NORMALİZASYONU · KÖK · HARF-İ CER · CANLI BASIN
+                    {t('formAnalysisBanner')}
                   </span>
 
                   {/* Hover / Tap Info Trigger */}
@@ -488,7 +496,7 @@ export default function EntryFormModal({
                     onMouseLeave={() => setShowAiHelp(false)}
                     onFocus={() => setShowAiHelp(true)}
                     onBlur={() => setShowAiHelp(false)}
-                    aria-label="Tahlil açıklaması"
+                    aria-label={t('formAnalysisHelpAria')}
                     aria-expanded={showAiHelp}
                     className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--accent-text)] focus:outline-none focus:text-[var(--accent-text)] transition-colors"
                   >
@@ -505,7 +513,7 @@ export default function EntryFormModal({
                           : 'border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)]'
                       }`}
                     >
-                      Günlük Tahlil Kotası: {aiQuota.used}/{aiQuota.dailyLimit}
+                      {t('formDailyQuota', { used: aiQuota.used, limit: aiQuota.dailyLimit })}
                     </span>
                   </div>
                 )}
@@ -519,12 +527,12 @@ export default function EntryFormModal({
                 {aiBusy ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Taranıyor...
+                    {t('formScanning')}
                   </>
                 ) : (
                   <>
                     <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
-                    {initialEntry ? 'Tashih Et & Basından Çek' : 'Tahlil Et & Basından Çek'}
+                    {initialEntry ? t('formBtnCorrect') : t('formBtnAnalyze')}
                   </>
                 )}
               </button>
@@ -537,9 +545,7 @@ export default function EntryFormModal({
                 onMouseLeave={() => setShowAiHelp(false)}
                 className="absolute left-0 right-0 top-full mt-1.5 z-30 p-3 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] text-xs leading-relaxed shadow-lg"
               >
-                Mazi, muzari, emir veya masdar; hangi formu girerseniz girin sistem mazi kipi
-                esas alır. Kök, harf-i cer anlamları ve güncel haber metinlerinden örnek cümleler
-                otomatik olarak getirilir. Eşleşmeyen alanlar boş bırakılır.
+                {t('formAnalysisHelpText')}
               </div>
             )}
             {aiNotice && (
@@ -547,7 +553,7 @@ export default function EntryFormModal({
                 <span>{aiNotice}</span>
                 {aiMode && (
                   <span className="font-mono-swiss text-[10px] uppercase px-1.5 py-0.5 border border-[var(--border-strong)] shrink-0">
-                    {aiMode === 'gemini-grounded' ? 'GEMINI + GÖVDE' : 'CANLI GÖVDE'}
+                    {aiMode === 'gemini-grounded' ? t('formBadgeGrounded') : t('formBadgeLive')}
                   </span>
                 )}
               </div>
@@ -557,7 +563,7 @@ export default function EntryFormModal({
           <div className="space-y-3">
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                TÜRKÇE ANLAM {getSavedGeminiKey() ? '(BOŞ BIRAKILIRSA OTOMATİK DOLAR)' : '*'}
+                {t('formMeaningLabel')} {getSavedGeminiKey() ? t('formMeaningAutoHint') : '*'}
               </label>
               <input
                 type="text"
@@ -567,19 +573,19 @@ export default function EntryFormModal({
                   setMeaning(e.target.value);
                   setMeaningTouched(true);
                 }}
-                placeholder="Örn: Yazmak, kaleme almak"
+                placeholder={t('formMeaningPlaceholder')}
                 className="w-full px-3 py-2 text-sm border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                NÜANS / KULLANIM NOTU
+                {t('formNuanceLabel')}
               </label>
               <textarea
                 rows={2}
                 value={nuance}
                 onChange={(e) => setNuance(e.target.value)}
-                placeholder="Hangi bağlamda, hangi kelimelerle kullanılır?"
+                placeholder={t('formNuancePlaceholder')}
                 className="w-full px-3 py-2 text-xs border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -587,7 +593,7 @@ export default function EntryFormModal({
 
           <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
             <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
-              ETİKETLER (OPSİYONEL)
+              {t('formTagsLabel')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {TYPE_TAGS.map((tag) => {
@@ -603,7 +609,7 @@ export default function EntryFormModal({
                         : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    {tag}
+                    {tTag(tag)}
                   </button>
                 );
               })}
@@ -613,7 +619,7 @@ export default function EntryFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--border-subtle)]">
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                KÖK (جذر)
+                {t('formRootLabel')}
               </label>
               <input
                 type="text"
@@ -626,7 +632,7 @@ export default function EntryFormModal({
             </div>
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                ÇEKİM / ÇOĞUL
+                {t('formFormsLabel')}
               </label>
               <input
                 type="text"
@@ -639,7 +645,7 @@ export default function EntryFormModal({
             </div>
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                HARF-İ CER
+                {t('formPrepLabel')}
               </label>
               <input
                 type="text"
@@ -655,7 +661,7 @@ export default function EntryFormModal({
           <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                HARF-İ CER & HARF-İ CER İLE KAZANDIĞI ANLAMLAR
+                {t('formPrepUsagesLabel')}
               </span>
               <button
                 type="button"
@@ -664,7 +670,7 @@ export default function EntryFormModal({
                 }
                 className="px-2 py-0.5 text-[10px] font-mono-swiss uppercase border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
               >
-                + Harf-i Cer Ekle
+                {t('formAddPrep')}
               </button>
             </div>
             {prepositionUsages.length > 0 && (
@@ -695,7 +701,7 @@ export default function EntryFormModal({
                           )
                         )
                       }
-                      placeholder="Bu harf-i cer ile kazandığı Türkçe anlam..."
+                      placeholder={t('formPrepMeaningPlaceholder')}
                       className="flex-1 px-2.5 py-1.5 text-xs border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
                     />
                     <button
@@ -704,7 +710,7 @@ export default function EntryFormModal({
                         setPrepositionUsages((prev) => prev.filter((_, i) => i !== idx))
                       }
                       className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--signal-red)]"
-                      title="Satırı kaldır"
+                      title={t('formRemoveRowTitle')}
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -717,7 +723,7 @@ export default function EntryFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                ≈ المرادف (VİRGÜLLE AYIRIN)
+                {t('formSynonymsLabel')}
               </label>
               <input
                 type="text"
@@ -730,7 +736,7 @@ export default function EntryFormModal({
             </div>
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                ≠ الضد (VİRGÜLLE AYIRIN)
+                {t('formAntonymsLabel')}
               </label>
               <input
                 type="text"
@@ -747,10 +753,10 @@ export default function EntryFormModal({
             <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
               <div className="flex items-center justify-between">
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                  OTOMATİK ÇEKİLEN BASIN BAĞLAMLARI ({contexts.length})
+                  {t('formContextsHeading', { count: contexts.length })}
                 </div>
                 <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                  KAYITLA BİRLİKTE SAKLANIR
+                  {t('formContextsSavedNote')}
                 </span>
               </div>
               <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
@@ -767,7 +773,7 @@ export default function EntryFormModal({
                         {ctx.category && <span>[{ctx.category}]</span>}
                         {ctx.date && <span>{ctx.date}</span>}
                       </div>
-                      <p className="font-arabic text-base text-[var(--text-primary)] leading-relaxed">
+                      <p dir="rtl" className="font-arabic text-base text-[var(--text-primary)] leading-relaxed">
                         {ctx.sentence}
                       </p>
                     </div>
@@ -775,7 +781,7 @@ export default function EntryFormModal({
                       type="button"
                       onClick={() => setContexts((prev) => prev.filter((c) => c.id !== ctx.id))}
                       className="p-1 text-[var(--text-secondary)] hover:text-[var(--signal-red)] shrink-0"
-                      title="Örneği çıkar"
+                      title={t('formRemoveContextTitle')}
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -788,16 +794,16 @@ export default function EntryFormModal({
           <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-primary)] font-semibold">
-                MANUEL MEDYA (SES & GÖRSEL)
+                {t('formMediaHeading')}
               </span>
               <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                YOUTUBE KESİT DİNLEME — SONRAKİ SÜRÜM
+                {t('formYoutubeSoon')}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
-                  SES KAYDI / DOSYASI
+                  {t('formAudioHeading')}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {!isRecording ? (
@@ -807,7 +813,7 @@ export default function EntryFormModal({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
                     >
                       <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                      Kaydet
+                      {t('formRecord')}
                     </button>
                   ) : (
                     <button
@@ -816,13 +822,13 @@ export default function EntryFormModal({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[var(--signal-red)] text-white border border-[var(--signal-red)]"
                     >
                       <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                      Durdur ({recSeconds}sn)
+                      {t('formStopRec', { sec: recSeconds })}
                     </button>
                   )}
 
                   <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer">
                     <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    Yükle
+                    {t('formUpload')}
                     <input
                       type="file"
                       accept="audio/*"
@@ -843,7 +849,7 @@ export default function EntryFormModal({
                       }}
                       className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
                     >
-                      Kaldır
+                      {t('formRemove')}
                     </button>
                   </div>
                 )}
@@ -851,11 +857,11 @@ export default function EntryFormModal({
 
               <div className="p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
-                  FOTOĞRAF / KUPÜR (OTO SIKIŞTIRMA)
+                  {t('formPhotoHeading')}
                 </div>
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-strong)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] cursor-pointer transition-colors">
                   <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                  Fotoğraf Seç / Çek
+                  {t('formPickPhoto')}
                   <input
                     type="file"
                     accept="image/*"
@@ -881,7 +887,7 @@ export default function EntryFormModal({
                       }}
                       className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
                     >
-                      Kaldır
+                      {t('formRemove')}
                     </button>
                   </div>
                 )}
@@ -909,7 +915,7 @@ export default function EntryFormModal({
               disabled={saving}
               className="px-4 min-h-[42px] text-xs font-semibold uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)] disabled:opacity-50"
             >
-              İptal
+              {t('cancelShort')}
             </button>
             <button
               type="submit"
@@ -918,12 +924,12 @@ export default function EntryFormModal({
             >
               {(aiBusy || saving) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {aiBusy
-                ? 'Tahlil Ediliyor...'
+                ? t('formSubmittingAnalyze')
                 : saving
-                ? 'Kaydediliyor...'
+                ? t('formSubmittingSave')
                 : initialEntry
-                ? 'Değişiklikleri Kaydet'
-                : 'Kaydı Oluştur'}
+                ? t('formSaveChanges')
+                : t('formCreateEntry')}
             </button>
           </div>
         </form>

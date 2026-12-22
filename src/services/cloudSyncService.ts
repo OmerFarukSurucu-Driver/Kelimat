@@ -147,6 +147,32 @@ function entryToRow(userId: string, entry: WordEntry): EntryRow {
   };
 }
 
+export async function downloadCloudMediaBlob(
+  path?: string,
+  fallbackUrl?: string
+): Promise<Blob | null> {
+  if (path) {
+    const sb = getSupabaseClient();
+    if (sb) {
+      try {
+        const { data, error } = await sb.storage.from(MEDIA_BUCKET).download(path);
+        if (!error && data) return data;
+      } catch {
+        // fall back to signed URL fetch below
+      }
+    }
+  }
+  if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) {
+    try {
+      const resp = await fetch(fallbackUrl);
+      if (resp.ok) return await resp.blob();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function fetchCloudEntries(userId: string): Promise<WordEntry[]> {
   const sb = getSupabaseClient();
   if (!sb) throw new Error('Supabase bağlantısı kurulu değil.');
@@ -284,7 +310,12 @@ export async function upsertCloudEntriesBatch(
     if (next.audioBlob) {
       try {
         const up = await uploadMediaBlob(userId, next.id, 'audio', next.audioBlob);
-        next = { ...next, audioPath: up.path, audioUrl: up.signedUrl || next.audioUrl };
+        next = {
+          ...next,
+          audioBlob: up.signedUrl ? undefined : next.audioBlob,
+          audioPath: up.path,
+          audioUrl: up.signedUrl || next.audioUrl,
+        };
       } catch {
         // continue even if storage bucket is not yet created
       }
@@ -292,7 +323,12 @@ export async function upsertCloudEntriesBatch(
     if (next.imageBlob) {
       try {
         const up = await uploadMediaBlob(userId, next.id, 'image', next.imageBlob);
-        next = { ...next, imagePath: up.path, imageUrl: up.signedUrl || next.imageUrl };
+        next = {
+          ...next,
+          imageBlob: up.signedUrl ? undefined : next.imageBlob,
+          imagePath: up.path,
+          imageUrl: up.signedUrl || next.imageUrl,
+        };
       } catch {
         // continue
       }

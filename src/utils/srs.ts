@@ -1,4 +1,5 @@
 import type { DueStats, SRSRating, SRSState, WordEntry } from '../types/kelimat';
+import type { UILang } from '../i18n/translations';
 
 const MIN_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -126,29 +127,72 @@ export function scheduleDaysFromNow(days: number, now = Date.now()): number {
   return dayStart + Math.max(1, Math.round(days)) * DAY_MS;
 }
 
-export function formatIntervalLabel(days: number): string {
+export function formatMinutesLabel(minutes: number, lang: UILang = 'tr'): string {
+  const m = Math.max(1, Math.round(minutes));
+  if (lang === 'en') return `${m}m`;
+  if (lang === 'ar') return `${m}د`;
+  return `${m}dk`;
+}
+
+export function formatIntervalLabel(days: number, lang: UILang = 'tr'): string {
   const d = Math.max(1, Math.round(days));
-  if (d < 30) return `${d}g`;
+  if (d < 30) {
+    if (lang === 'en') return `${d}d`;
+    if (lang === 'ar') return `${d}ي`;
+    return `${d}g`;
+  }
   if (d < 365) {
     const months = d / 30;
-    return months >= 10 || Number.isInteger(months)
-      ? `${Math.round(months)}ay`
-      : `${months.toFixed(1).replace('.0', '')}ay`;
+    const val =
+      months >= 10 || Number.isInteger(months)
+        ? String(Math.round(months))
+        : months.toFixed(1).replace('.0', '');
+    if (lang === 'en') return `${val}mo`;
+    if (lang === 'ar') return `${val}ش`;
+    return `${val}ay`;
   }
-  const years = d / 365;
-  return `${years.toFixed(1).replace('.0', '')}yıl`;
+  const years = (d / 365).toFixed(1).replace('.0', '');
+  if (lang === 'en') return `${years}y`;
+  if (lang === 'ar') return `${years}س`;
+  return `${years}yıl`;
+}
+
+export function formatRelativeTime(
+  targetTs: number,
+  lang: UILang = 'tr',
+  now = Date.now()
+): string {
+  const diffMs = targetTs - now;
+  if (diffMs <= 30_000) {
+    if (lang === 'en') return 'now';
+    if (lang === 'ar') return 'الآن';
+    return 'şimdi';
+  }
+  const diffMin = Math.ceil(diffMs / MIN_MS);
+  if (diffMin < 60) {
+    if (lang === 'en') return `in ${diffMin}m`;
+    if (lang === 'ar') return `بعد ${diffMin} د`;
+    return `${diffMin} dk sonra`;
+  }
+  const diffHours = Math.round(diffMs / (60 * MIN_MS));
+  if (diffHours < 24) {
+    if (lang === 'en') return `in ${diffHours}h`;
+    if (lang === 'ar') return `بعد ${diffHours} س`;
+    return `${diffHours} saat sonra`;
+  }
+  const diffDays = Math.round(diffMs / DAY_MS);
+  if (diffDays === 1) {
+    if (lang === 'en') return 'tomorrow';
+    if (lang === 'ar') return 'غداً';
+    return 'yarın';
+  }
+  if (lang === 'en') return `in ${diffDays}d`;
+  if (lang === 'ar') return `بعد ${diffDays} ي`;
+  return `${diffDays} gün sonra`;
 }
 
 export function formatRelativeTimeTR(targetTs: number, now = Date.now()): string {
-  const diffMs = targetTs - now;
-  if (diffMs <= 30_000) return 'şimdi';
-  const diffMin = Math.ceil(diffMs / MIN_MS);
-  if (diffMin < 60) return `${diffMin} dk sonra`;
-  const diffHours = Math.round(diffMs / (60 * MIN_MS));
-  if (diffHours < 24) return `${diffHours} saat sonra`;
-  const diffDays = Math.round(diffMs / DAY_MS);
-  if (diffDays === 1) return 'yarın';
-  return `${diffDays} gün sonra`;
+  return formatRelativeTime(targetTs, 'tr', now);
 }
 
 export function createInitialSRS(): SRSState {
@@ -206,7 +250,8 @@ export function normalizeSRS(raw?: Partial<SRSState> | null): SRSState {
 export function calculateNextSRS(
   srs: Partial<SRSState> | undefined,
   rating: SRSRating,
-  now = Date.now()
+  now = Date.now(),
+  lang: UILang = 'tr'
 ): { srs: SRSState; label: string } {
   const cur = normalizeSRS(srs);
   const { status, interval, easeFactor, reps, lapses, stepIndex = 0, prevInterval } = cur;
@@ -225,7 +270,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${ANKI_LEARNING_STEPS_MIN[0]}dk`,
+        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[0], lang),
       };
     }
     if (rating === 'hard') {
@@ -241,7 +286,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${hardMin}dk`,
+        label: formatMinutesLabel(hardMin, lang),
       };
     }
     if (rating === 'good') {
@@ -256,7 +301,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${ANKI_LEARNING_STEPS_MIN[1]}dk`,
+        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[1], lang),
       };
     }
     // easy -> graduate directly at 4 days
@@ -271,7 +316,7 @@ export function calculateNextSRS(
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS),
+      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS, lang),
     };
   }
 
@@ -290,7 +335,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${ANKI_LEARNING_STEPS_MIN[0]}dk`,
+        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[0], lang),
       };
     }
     if (rating === 'hard') {
@@ -309,7 +354,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${hardMin}dk`,
+        label: formatMinutesLabel(hardMin, lang),
       };
     }
     if (rating === 'good') {
@@ -327,10 +372,10 @@ export function calculateNextSRS(
             lapses,
             lastReviewedAt: now,
           },
-          label: `${mins}dk`,
+          label: formatMinutesLabel(mins, lang),
         };
       }
-      // Passed final learning step -> graduate to Review (1g)
+      // Passed final learning step -> graduate to Review (1d)
       return {
         srs: {
           status: 'review',
@@ -342,10 +387,10 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: formatIntervalLabel(ANKI_GRADUATING_INTERVAL_DAYS),
+        label: formatIntervalLabel(ANKI_GRADUATING_INTERVAL_DAYS, lang),
       };
     }
-    // easy -> graduate directly to 4g
+    // easy -> graduate directly to 4d
     return {
       srs: {
         status: 'review',
@@ -357,7 +402,7 @@ export function calculateNextSRS(
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS),
+      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS, lang),
     };
   }
 
@@ -381,7 +426,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${mins}dk`,
+        label: formatMinutesLabel(mins, lang),
       };
     }
     if (rating === 'hard') {
@@ -398,7 +443,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: `${hardMin}dk`,
+        label: formatMinutesLabel(hardMin, lang),
       };
     }
     if (rating === 'good') {
@@ -413,7 +458,7 @@ export function calculateNextSRS(
           lapses,
           lastReviewedAt: now,
         },
-        label: formatIntervalLabel(recoveryDays),
+        label: formatIntervalLabel(recoveryDays, lang),
       };
     }
     // easy on relearning -> max(recovery + 1, 4d)
@@ -429,7 +474,7 @@ export function calculateNextSRS(
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(easyDays),
+      label: formatIntervalLabel(easyDays, lang),
     };
   }
 
@@ -466,7 +511,7 @@ export function calculateNextSRS(
         lapses: lapses + 1,
         lastReviewedAt: now,
       },
-      label: `${relearnMin}dk`,
+      label: formatMinutesLabel(relearnMin, lang),
     };
   }
 
@@ -483,7 +528,7 @@ export function calculateNextSRS(
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(hardInterval),
+      label: formatIntervalLabel(hardInterval, lang),
     };
   }
 
@@ -499,7 +544,7 @@ export function calculateNextSRS(
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(goodInterval),
+      label: formatIntervalLabel(goodInterval, lang),
     };
   }
 
@@ -516,19 +561,20 @@ export function calculateNextSRS(
       lapses,
       lastReviewedAt: now,
     },
-    label: formatIntervalLabel(easyInterval),
+    label: formatIntervalLabel(easyInterval, lang),
   };
 }
 
 export function getPreviewIntervals(
   srs: Partial<SRSState> | undefined,
-  now = Date.now()
+  now = Date.now(),
+  lang: UILang = 'tr'
 ): Record<SRSRating, string> {
   return {
-    again: calculateNextSRS(srs, 'again', now).label,
-    hard: calculateNextSRS(srs, 'hard', now).label,
-    good: calculateNextSRS(srs, 'good', now).label,
-    easy: calculateNextSRS(srs, 'easy', now).label,
+    again: calculateNextSRS(srs, 'again', now, lang).label,
+    hard: calculateNextSRS(srs, 'hard', now, lang).label,
+    good: calculateNextSRS(srs, 'good', now, lang).label,
+    easy: calculateNextSRS(srs, 'easy', now, lang).label,
   };
 }
 
@@ -598,9 +644,28 @@ export function computeDueStats(
   };
 }
 
-export function getSRSStatusLabelTR(status?: SRSState['status']): string {
+export function getSRSStatusLabel(
+  status?: SRSState['status'],
+  lang: UILang = 'tr'
+): string {
+  if (lang === 'en') {
+    if (status === 'learning') return 'LEARNING';
+    if (status === 'relearning') return 'RELEARNING';
+    if (status === 'review') return 'REVIEW';
+    return 'NEW';
+  }
+  if (lang === 'ar') {
+    if (status === 'learning') return 'قيد التعلّم';
+    if (status === 'relearning') return 'إعادة التعلّم';
+    if (status === 'review') return 'مراجعة';
+    return 'جديد';
+  }
   if (status === 'learning') return 'ÖĞRENİLİYOR';
   if (status === 'relearning') return 'YENİDEN ÖĞRENME';
   if (status === 'review') return 'TEKRAR';
   return 'YENİ';
+}
+
+export function getSRSStatusLabelTR(status?: SRSState['status']): string {
+  return getSRSStatusLabel(status, 'tr');
 }

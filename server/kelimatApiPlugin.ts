@@ -1179,6 +1179,7 @@ async function callGeminiEnrich(params: {
   domains: string[];
   onlyContexts?: boolean;
   reanalyze?: boolean;
+  uiLang?: 'tr' | 'en' | 'ar';
   preFetchedContexts: PressResult[];
 }) {
   const {
@@ -1190,6 +1191,7 @@ async function callGeminiEnrich(params: {
     typeTags: inputTypeTags = [],
     domains,
     reanalyze = false,
+    uiLang = 'tr',
     preFetchedContexts,
   } = params;
   const classification = classifyArabicEntry(word, inputTypeTags);
@@ -1209,6 +1211,7 @@ async function callGeminiEnrich(params: {
     allowedTypeTags: TYPE_TAGS,
     allowWebSearch: needSearchGrounding,
     reanalyze,
+    uiLang,
   });
 
   const modelsToTry = await discoverLiveFlashModels(apiKey, model);
@@ -1828,6 +1831,8 @@ export function kelimatApiPlugin(): Plugin {
             const domains: string[] = Array.isArray(body.domains) ? body.domains : [];
             const onlyContexts = Boolean(body.onlyContexts);
             const forceRefresh = Boolean(body.forceRefresh);
+            const uiLang: 'tr' | 'en' | 'ar' =
+              body.uiLang === 'en' || body.uiLang === 'ar' ? body.uiLang : 'tr';
             const apiKey = String(body.apiKey || process.env.GEMINI_API_KEY || '').trim();
             const model = String(body.model || 'gemini-2.5-flash').trim();
 
@@ -1848,7 +1853,7 @@ export function kelimatApiPlugin(): Plugin {
             const contextStyle = entryClass.kind;
 
             // Serve cached AI/press enrichment unless user explicitly requested a fresh re-analysis (forceRefresh)
-            const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
+            const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${uiLang}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
             const cachedEnrich = forceRefresh ? null : getCached(aiEnrichCache, enrichCacheKey);
             if (cachedEnrich) {
               res.statusCode = 200;
@@ -1925,6 +1930,7 @@ export function kelimatApiPlugin(): Plugin {
                   domains,
                   onlyContexts,
                   reanalyze: forceRefresh,
+                  uiLang,
                   preFetchedContexts: bodyContexts,
                 });
                 const quotaAfter = incrementDailyQuota();

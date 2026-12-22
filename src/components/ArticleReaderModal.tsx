@@ -3,6 +3,7 @@ import { ExternalLink, Loader2, X } from 'lucide-react';
 import { fetchArticleForReader, type ArticleReaderResponse } from '../services/aiPressService';
 import type { PressContext } from '../types/kelimat';
 import { buildMarkedSourceUrl, highlightArabicSentence, stripHarakat } from '../utils/arabic';
+import { useI18n } from '../i18n/I18nContext';
 
 interface ArticleReaderModalProps {
   ctx: PressContext;
@@ -17,6 +18,7 @@ export default function ArticleReaderModal({
   forms,
   onClose,
 }: ArticleReaderModalProps) {
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [article, setArticle] = useState<ArticleReaderResponse | null>(null);
@@ -44,7 +46,7 @@ export default function ArticleReaderModal({
     setLoading(true);
     setError('');
     if (!ctx.url) {
-      setError('Bu bağlam için kayıtlı haber bağlantısı yok.');
+      setError(t('readerNoUrl'));
       setLoading(false);
       return;
     }
@@ -55,7 +57,7 @@ export default function ArticleReaderModal({
       })
       .catch((err: unknown) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Haber içeriği yüklenemedi.');
+        setError(err instanceof Error ? err.message : t('readerLoadErr'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -63,7 +65,7 @@ export default function ArticleReaderModal({
     return () => {
       active = false;
     };
-  }, [ctx.url]);
+  }, [ctx.url, t]);
 
   const parsedParagraphs = useMemo(() => {
     if (!article?.paragraphs) return [];
@@ -122,14 +124,17 @@ export default function ArticleReaderModal({
         <div className="px-4 sm:px-6 py-3.5 border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="font-mono-swiss text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 bg-[var(--accent)] text-white">
-              {article?.source || ctx.source || 'KAYNAK OKUYUCU'}
+              {article?.source || ctx.source || t('readerFallbackSource')}
             </span>
-            <span className="font-arabic text-base font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-app)] text-[var(--text-primary)]">
+            <span
+              dir="rtl"
+              className="font-arabic text-base font-bold px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-app)] text-[var(--text-primary)]"
+            >
               {word}
             </span>
             {!loading && totalMatches > 0 && (
               <span className="font-mono-swiss text-[11px] font-semibold px-1.5 py-0.5 bg-[var(--signal-red)] text-white">
-                {totalMatches} EŞLEŞME
+                {t('readerMatches', { count: totalMatches })}
               </span>
             )}
           </div>
@@ -141,7 +146,7 @@ export default function ArticleReaderModal({
                 onClick={scrollToMatch}
                 className="px-2.5 h-8 text-[11px] font-mono-swiss uppercase font-semibold border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white transition-colors"
               >
-                Eşleşmeye Git
+                {t('readerGoToMatch')}
               </button>
             )}
             <a
@@ -149,17 +154,17 @@ export default function ArticleReaderModal({
               target="_blank"
               rel="noopener noreferrer"
               className="px-2.5 h-8 text-[11px] font-mono-swiss uppercase font-semibold border border-[var(--border-strong)] bg-[var(--bg-app)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] inline-flex items-center gap-1 transition-colors"
-              title="Orijinal gazete sayfasında tarayıcı işaretlemesiyle aç"
+              title={t('readerOpenExternalTitle')}
             >
-              Gazetede Aç
+              {t('readerOpenExternal')}
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
             </a>
             <button
               type="button"
               onClick={onClose}
               className="h-8 w-8 flex items-center justify-center border border-[var(--border-strong)] bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85"
-              title="Kapat"
-              aria-label="Okuyucuyu kapat"
+              title={t('readerClose')}
+              aria-label={t('readerClose')}
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -170,19 +175,18 @@ export default function ArticleReaderModal({
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3 font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
               <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-text)]" />
-              HABER GÖVDESİ OKUNUYOR VE İŞARETLENİYOR...
+              {t('readerLoading')}
             </div>
           ) : error || parsedParagraphs.length === 0 ? (
             <div className="space-y-4">
-              <div className="p-4 border-l-4 border-[var(--signal-red)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] leading-relaxed">
-                {error ||
-                  'Bu haber sayfasının gövde paragrafları okunamadı. Orijinal gazete sayfasını doğrudan sarı işaretli açabilirsiniz.'}
+              <div className="p-4 border-s-4 border-[var(--signal-red)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] leading-relaxed">
+                {error || t('readerFallbackErr')}
               </div>
               <div className="p-4 border-2 border-[var(--accent)] bg-[var(--accent-soft)] space-y-2">
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                  KAYITLI BAĞLAM CÜMLESİ
+                  {t('readerSavedSentence')}
                 </div>
-                <p className="font-arabic text-xl text-[var(--text-primary)] leading-[2]">
+                <p dir="rtl" className="font-arabic text-xl text-[var(--text-primary)] leading-[2]">
                   {highlightArabicSentence(ctx.sentence, word, forms).map((seg, i) =>
                     seg.match ? (
                       <mark key={i} className="bg-[var(--accent)] text-white px-1 font-semibold">
@@ -200,14 +204,17 @@ export default function ArticleReaderModal({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-mono-swiss font-semibold uppercase tracking-wider"
               >
-                Gazetede İşaretli Aç
+                {t('detailOpenMarkedExt')}
                 <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
             </div>
           ) : (
             <>
               {article?.title && (
-                <h2 className="font-arabic text-2xl sm:text-3xl font-bold text-[var(--text-primary)] leading-[1.6] pb-4 border-b border-[var(--border-subtle)]">
+                <h2
+                  dir="rtl"
+                  className="font-arabic text-2xl sm:text-3xl font-bold text-[var(--text-primary)] leading-[1.6] pb-4 border-b border-[var(--border-subtle)]"
+                >
                   {highlightArabicSentence(article.title, word, forms).map((seg, i) =>
                     seg.match ? (
                       <mark key={i} className="bg-[var(--signal-red)] text-white px-1">
@@ -227,6 +234,7 @@ export default function ArticleReaderModal({
                   return (
                     <p
                       key={idx}
+                      dir="rtl"
                       ref={isFocus ? firstMatchRef : null}
                       className={`font-arabic text-xl leading-[2.05] text-[var(--text-primary)] transition-colors ${
                         item.isSavedContextPara

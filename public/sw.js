@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kelimat-shell-v6';
+const CACHE_NAME = 'kelimat-shell-v7';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './icon.svg',
   './icon-192.png',
   './icon-512.png',
+  './apple-touch-icon.png',
   './data/qasid4.json',
 ];
 
@@ -34,13 +35,14 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never intercept API calls, Vite dev modules, or external Google APIs
+  // Never intercept API calls, Vite dev modules, Supabase API, or external Google APIs
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/node_modules/') ||
-    url.hostname.includes('googleapis.com')
+    url.hostname.includes('googleapis.com') ||
+    url.hostname.includes('supabase.co')
   ) {
     return;
   }

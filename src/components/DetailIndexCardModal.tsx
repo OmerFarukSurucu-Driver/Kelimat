@@ -21,7 +21,8 @@ import {
   stripHarakat,
 } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
-import { getSRSStatusLabelTR } from '../utils/srs';
+import { getSRSStatusLabel } from '../utils/srs';
+import { useI18n } from '../i18n/I18nContext';
 import ArticleReaderModal from './ArticleReaderModal';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
@@ -50,6 +51,7 @@ export default function DetailIndexCardModal({
   onOpenLightbox,
   showToast,
 }: DetailIndexCardModalProps) {
+  const { t, tTag, lang } = useI18n();
   const [showAddCtx, setShowAddCtx] = useState(false);
   const [ctxSentence, setCtxSentence] = useState('');
   const [ctxSource, setCtxSource] = useState("Şarku'l-Evsat");
@@ -82,6 +84,7 @@ export default function DetailIndexCardModal({
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
         forceRefresh: !onlyContexts,
+        uiLang: lang,
       });
 
       const isFullAI = res.mode === 'gemini-grounded';
@@ -171,21 +174,19 @@ export default function DetailIndexCardModal({
 
       if (freshContexts.length > 0) {
         showToast(
-          `${freshContexts.length} yeni bağlam örneği eklendi${!onlyContexts ? ' ve kart güncellendi' : ''}.`
+          !onlyContexts
+            ? t('detailToastFreshAndUpdated', { count: freshContexts.length })
+            : t('detailToastFreshContexts', { count: freshContexts.length })
         );
       } else if (fellBackWithoutAI) {
-        showToast(res.warning || 'Gemini API aktif değil — Ayarlar’dan API anahtarı ekleyin.');
+        showToast(res.warning || t('detailToastNeedKey'));
       } else {
-        showToast(
-          !onlyContexts
-            ? 'Kart analizi güncellendi (yeni benzersiz bağlam bulunamadı).'
-            : 'Yeni benzersiz bağlam bulunamadı.'
-        );
+        showToast(!onlyContexts ? t('detailToastUpdatedNoNew') : t('detailToastNoNewContexts'));
       }
     } catch (err: unknown) {
-      setAiInfo(err instanceof Error ? err.message : 'Tahlil / Basın taraması başarısız oldu.');
+      setAiInfo(err instanceof Error ? err.message : t('detailToastScanFailed'));
       setAiIsWarning(true);
-      showToast('Tahlil ve basın taraması başarısız oldu.');
+      showToast(t('detailToastScanFailed'));
     } finally {
       setAiBusy(false);
     }
@@ -218,7 +219,7 @@ export default function DetailIndexCardModal({
     setCtxNote('');
     setCtxUrl('');
     setShowAddCtx(false);
-    showToast('Basın bağlamı karta eklendi.');
+    showToast(t('detailToastContextAdded'));
   };
 
   const handleDeleteContext = async (ctxId: string) => {
@@ -226,7 +227,7 @@ export default function DetailIndexCardModal({
       ...entry,
       contexts: (entry.contexts || []).filter((c) => c.id !== ctxId),
     });
-    showToast('Bağlam örneği kaldırıldı.');
+    showToast(t('detailToastContextDeleted'));
   };
 
   const buildPressUrl = (source: PressSource) => {
@@ -268,7 +269,7 @@ export default function DetailIndexCardModal({
             <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-muted)]">
               <span>{entry.dateKey}</span>
               <span>/</span>
-              <span>SRS: {getSRSStatusLabelTR(entry.srs?.status)}</span>
+              <span>SRS: {getSRSStatusLabel(entry.srs?.status, lang)}</span>
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -277,40 +278,40 @@ export default function DetailIndexCardModal({
                 onClick={() => handleAutoEnrichDetail(false)}
                 disabled={aiBusy}
                 className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-                title="Mazi, kök, harf-i cer ve güncel basından örnek çek"
+                title={t('detailAnalyzeTitle')}
               >
                 {aiBusy ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden sm:inline">Tahlil Et</span>
+                <span className="hidden sm:inline">{t('detailAnalyze')}</span>
               </button>
               <button
                 type="button"
                 onClick={onEdit}
                 className="px-3 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium transition-colors"
-                title="Kaydı düzenle"
-                aria-label="Kaydı düzenle"
+                title={t('detailEditTitle')}
+                aria-label={t('detailEditTitle')}
               >
                 <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Düzenle</span>
+                <span>{t('detailEdit')}</span>
               </button>
               <button
                 type="button"
                 onClick={onDelete}
                 className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--signal-red)] hover:text-[var(--signal-red)] text-[var(--text-secondary)] transition-colors"
-                title="Sil"
-                aria-label="Kaydı sil"
+                title={t('detailDeleteTitle')}
+                aria-label={t('detailDeleteTitle')}
               >
                 <Trash2 className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 w-8 flex items-center justify-center bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ml-1 transition-opacity"
-                title="Kapat (Esc)"
-                aria-label="Kartı kapat"
+                className="h-8 w-8 flex items-center justify-center bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ms-1 transition-opacity"
+                title={t('detailCloseTitle')}
+                aria-label={t('detailCloseTitle')}
               >
                 <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -327,18 +328,21 @@ export default function DetailIndexCardModal({
                   key={tag}
                   className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] font-medium"
                 >
-                  {tag}
+                  {tTag(tag)}
                 </span>
               ))}
             </div>
-            <h2 className="font-arabic text-4xl sm:text-[44px] font-bold text-[var(--text-primary)] ml-auto leading-[1.6]">
+            <h2
+              dir="rtl"
+              className="font-arabic text-4xl sm:text-[44px] font-bold text-[var(--text-primary)] ms-auto leading-[1.6]"
+            >
               {entry.word}
             </h2>
           </div>
 
           {aiInfo && (
             <div
-              className={`p-3 border-l-[3px] text-xs text-[var(--text-primary)] ${
+              className={`p-3 border-s-[3px] text-xs text-[var(--text-primary)] ${
                 aiIsWarning
                   ? 'border-[var(--signal-red)] bg-[var(--signal-red-soft)]'
                   : 'border-[var(--accent)] bg-[var(--bg-app)]'
@@ -352,12 +356,12 @@ export default function DetailIndexCardModal({
         {/* SCROLLABLE BODY */}
         <div className="overflow-y-auto flex-1 divide-y divide-[var(--border-strong)]">
           {/* CELL 2: MIDDLE 2-COLUMN CELL */}
-          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)]">
-            {/* Left: Meaning, Nuance, Morphology */}
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-[var(--border-subtle)]">
+            {/* Meaning, Nuance, Morphology */}
             <div className="p-5 sm:p-6 space-y-4">
               <div>
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-1">
-                  TÜRKÇE ANLAM
+                  {t('detailMeaningLabel')}
                 </div>
                 <div className="text-base font-semibold text-[var(--text-primary)]">
                   {entry.meaning}
@@ -376,9 +380,9 @@ export default function DetailIndexCardModal({
                   {entry.morphology?.root && (
                     <div>
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
-                        KÖK (جذر)
+                        {t('formRootLabel')}
                       </span>
-                      <span className="font-arabic text-base font-medium">
+                      <span dir="rtl" className="font-arabic text-base font-medium">
                         {entry.morphology.root}
                       </span>
                     </div>
@@ -386,9 +390,12 @@ export default function DetailIndexCardModal({
                   {entry.morphology?.preposition && (
                     <div>
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
-                        HARF-İ CER
+                        {t('formPrepLabel')}
                       </span>
-                      <span className="font-arabic text-base font-medium text-[var(--accent-text)]">
+                      <span
+                        dir="rtl"
+                        className="font-arabic text-base font-medium text-[var(--accent-text)]"
+                      >
                         {entry.morphology.preposition}
                       </span>
                     </div>
@@ -396,9 +403,9 @@ export default function DetailIndexCardModal({
                   {entry.morphology?.forms && (
                     <div className="col-span-2">
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
-                        ÇEKİM / ÇOĞUL
+                        {t('formFormsLabel')}
                       </span>
-                      <span className="font-arabic text-base font-medium">
+                      <span dir="rtl" className="font-arabic text-base font-medium">
                         {entry.morphology.forms}
                       </span>
                     </div>
@@ -409,7 +416,7 @@ export default function DetailIndexCardModal({
               {entry.prepositionUsages && entry.prepositionUsages.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                    HARF-İ CER KULLANIMLARI & ANLAMLARI
+                    {t('detailPrepUsagesHeading')}
                   </div>
                   <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
                     {entry.prepositionUsages.map((u, idx) => (
@@ -420,7 +427,10 @@ export default function DetailIndexCardModal({
                         <span className="text-xs text-[var(--text-primary)] leading-snug">
                           {u.meaning || '—'}
                         </span>
-                        <span className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0 px-2 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                        <span
+                          dir="rtl"
+                          className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0 px-2 py-0.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                        >
                           {u.preposition}
                         </span>
                       </div>
@@ -430,11 +440,11 @@ export default function DetailIndexCardModal({
               )}
             </div>
 
-            {/* Right: Synonyms, Antonyms & Photo */}
+            {/* Synonyms, Antonyms & Photo */}
             <div className="p-5 sm:p-6 space-y-4 bg-[var(--bg-surface)]/40">
               <div>
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                  ≈ المرادف (EŞ ANLAMLI)
+                  {t('detailSynonymsHeading')}
                 </div>
                 {entry.synonyms && entry.synonyms.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
@@ -447,7 +457,7 @@ export default function DetailIndexCardModal({
                             key={idx}
                             onClick={() => onJumpToEntry(linked.id)}
                             className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5"
-                            title="Arşivdeki karta git"
+                            title={t('detailJumpToCard')}
                           >
                             <span>{syn}</span>
                             <Link2 className="w-3 h-3" aria-hidden="true" />
@@ -471,7 +481,7 @@ export default function DetailIndexCardModal({
 
               <div>
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                  ≠ الضد (ZIT ANLAMLI)
+                  {t('detailAntonymsHeading')}
                 </div>
                 {entry.antonyms && entry.antonyms.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
@@ -484,7 +494,7 @@ export default function DetailIndexCardModal({
                             key={idx}
                             onClick={() => onJumpToEntry(linked.id)}
                             className="font-arabic text-base px-2.5 py-0.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] transition-colors inline-flex items-center gap-1.5"
-                            title="Arşivdeki karta git"
+                            title={t('detailJumpToCard')}
                           >
                             <span>{ant}</span>
                             <Link2 className="w-3 h-3" aria-hidden="true" />
@@ -510,10 +520,10 @@ export default function DetailIndexCardModal({
                 <div className="pt-3 border-t border-[var(--border-subtle)]">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                      Görsel referans
+                      {t('detailVisualRef')}
                     </span>
                     <span className="font-mono-swiss text-[10px] text-[var(--text-muted)]">
-                      Büyütmek için tıklayın
+                      {t('detailClickZoom')}
                     </span>
                   </div>
                   <figure className="border border-[var(--border-strong)] bg-[var(--bg-elevated)] overflow-hidden group">
@@ -528,7 +538,9 @@ export default function DetailIndexCardModal({
                     </div>
                     <figcaption className="px-3 py-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 font-mono-swiss text-[10px] text-[var(--text-muted)]">
                       <span className="truncate">
-                        {entry.imageBlob ? 'Kişisel Fotoğraf' : entry.imageCredit || 'Açık Lisanslı Görsel'}
+                        {entry.imageBlob
+                          ? t('detailPersonalPhoto')
+                          : entry.imageCredit || t('detailOpenLicensePhoto')}
                       </span>
                       <span className="text-[var(--accent-text)] shrink-0">FIG.</span>
                     </figcaption>
@@ -543,7 +555,7 @@ export default function DetailIndexCardModal({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="font-mono-swiss text-xs font-semibold uppercase tracking-widest text-[var(--text-primary)] flex items-center gap-2">
                 <Newspaper className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
-                BASIN & DERGİ BAĞLAMLARI ({(entry.contexts || []).length})
+                {t('detailContextsHeading', { count: (entry.contexts || []).length })}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -557,21 +569,21 @@ export default function DetailIndexCardModal({
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5" />
                   )}
-                  Basından Otomatik Çek
+                  {t('detailFetchPress')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowAddCtx((v) => !v)}
                   className="px-2.5 py-1.5 text-xs font-mono-swiss uppercase border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors"
                 >
-                  {showAddCtx ? 'Kapat' : '+ Manuel'}
+                  {showAddCtx ? t('detailCloseAddCtx') : t('detailAddManualCtx')}
                 </button>
               </div>
             </div>
 
             <div className="mb-5 p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
               <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                GÜNCEL BASINDA TEK TIKLA ARA
+                {t('detailSearchPressOneClick')}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {pressSources.map((src) => (
@@ -596,7 +608,7 @@ export default function DetailIndexCardModal({
               >
                 <div>
                   <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                    ARAPÇA BASIN / DERGİ CÜMLESİ *
+                    {t('detailManualSentenceLabel')}
                   </label>
                   <textarea
                     required
@@ -604,14 +616,14 @@ export default function DetailIndexCardModal({
                     dir="rtl"
                     value={ctxSentence}
                     onChange={(e) => setCtxSentence(e.target.value)}
-                    placeholder="Gazeteden kopyaladığınız cümleyi buraya yapıştırın..."
+                    placeholder={t('detailManualSentencePlaceholder')}
                     className="w-full p-2.5 font-arabic text-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                      KAYNAK
+                      {t('detailManualSourceLabel')}
                     </label>
                     <input
                       type="text"
@@ -628,10 +640,11 @@ export default function DetailIndexCardModal({
                   </div>
                   <div>
                     <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                      HABER LİNKİ (OPSİYONEL)
+                      {t('detailManualUrlLabel')}
                     </label>
                     <input
                       type="url"
+                      dir="ltr"
                       value={ctxUrl}
                       onChange={(e) => setCtxUrl(e.target.value)}
                       placeholder="https://..."
@@ -641,13 +654,13 @@ export default function DetailIndexCardModal({
                 </div>
                 <div>
                   <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                    TÜRKÇE KULLANIM / NÜANS NOTU
+                    {t('detailManualNoteLabel')}
                   </label>
                   <input
                     type="text"
                     value={ctxNote}
                     onChange={(e) => setCtxNote(e.target.value)}
-                    placeholder="Örn: Burada olumsuz yapıyla 'boşuna' anlamında kullanılmış..."
+                    placeholder={t('detailManualNotePlaceholder')}
                     className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
                   />
                 </div>
@@ -656,7 +669,7 @@ export default function DetailIndexCardModal({
                     type="submit"
                     className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:bg-[var(--accent)] hover:text-white transition-colors"
                   >
-                    Bağlamı Kaydet
+                    {t('detailSaveContext')}
                   </button>
                 </div>
               </form>
@@ -664,7 +677,7 @@ export default function DetailIndexCardModal({
 
             {!entry.contexts || entry.contexts.length === 0 ? (
               <div className="py-6 text-center border border-[var(--border-subtle)] font-mono-swiss text-xs text-[var(--text-secondary)]">
-                HENÜZ KAYITLI BASIN BAĞLAMI YOK
+                {t('detailNoContexts')}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
@@ -691,11 +704,11 @@ export default function DetailIndexCardModal({
                               FUSHA
                             </span>
                           ) : !ctx.url &&
-                            /(Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser)/i.test(
+                            /(Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Literature|Book)/i.test(
                               ctx.source
                             ) ? (
                             <span className="px-1.5 py-0.5 border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] uppercase text-[10px] font-semibold">
-                              KİTAP / ESER
+                              {t('detailBadgeBook')}
                             </span>
                           ) : null}
                           {ctx.date && <span>• {ctx.date}</span>}
@@ -706,10 +719,10 @@ export default function DetailIndexCardModal({
                                   type="button"
                                   onClick={() => setReaderCtx(ctx)}
                                   className="px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
-                                  title="Haberi Kelimat içinde hedef kelime işaretli olarak oku"
+                                  title={t('detailReadMarkedTitle')}
                                 >
                                   <BookOpen className="w-3 h-3" aria-hidden="true" />
-                                  İşaretli Oku
+                                  {t('detailReadMarked')}
                                 </button>
                               )}
                               <a
@@ -726,9 +739,11 @@ export default function DetailIndexCardModal({
                                     ? 'text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5'
                                     : 'px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors'
                                 }
-                                title="Gazete sayfasını ilgili cümle işaretli aç"
+                                title={t('detailOpenMarkedTitle')}
                               >
-                                {hasArticleReaderBackend() ? 'Kaynak' : 'Gazetede İşaretli Aç'}
+                                {hasArticleReaderBackend()
+                                  ? t('detailSourceLink')
+                                  : t('detailOpenMarkedExt')}
                                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
                               </a>
                             </div>
@@ -738,15 +753,15 @@ export default function DetailIndexCardModal({
                           type="button"
                           onClick={() => handleDeleteContext(ctx.id)}
                           className="opacity-0 group-hover:opacity-100 text-[var(--text-secondary)] hover:text-[var(--signal-red)] p-1 transition-opacity"
-                          title="Bağlamı sil"
-                          aria-label="Bağlamı sil"
+                          title={t('detailDeleteContextTitle')}
+                          aria-label={t('detailDeleteContextTitle')}
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
 
                       {isPredominantlyArabic(ctx.sentence) ? (
-                        <p className="font-arabic text-xl text-[var(--text-primary)] leading-loose">
+                        <p dir="rtl" className="font-arabic text-xl text-[var(--text-primary)] leading-loose">
                           {segments.map((seg, i) =>
                             seg.match ? (
                               <mark
@@ -761,13 +776,13 @@ export default function DetailIndexCardModal({
                           )}
                         </p>
                       ) : (
-                        <p className="text-sm text-[var(--text-primary)] leading-relaxed bg-[var(--bg-surface)] p-3 border-l-2 border-[var(--accent)]">
+                        <p className="text-sm text-[var(--text-primary)] leading-relaxed bg-[var(--bg-surface)] p-3 border-s-2 border-[var(--accent)]">
                           {ctx.sentence}
                         </p>
                       )}
 
                       {ctx.note && (
-                        <p className="mt-2 text-xs text-[var(--text-secondary)] border-l-2 border-[var(--border-subtle)] pl-3">
+                        <p className="mt-2 text-xs text-[var(--text-secondary)] border-s-2 border-[var(--border-subtle)] ps-3">
                           {ctx.note}
                         </p>
                       )}

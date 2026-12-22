@@ -572,6 +572,7 @@ async function directMobileGeminiEnrich(params: {
   domains?: string[];
   onlyContexts?: boolean;
   forceRefresh?: boolean;
+  uiLang?: 'tr' | 'en' | 'ar';
 }): Promise<AIEnrichResponse> {
   const apiKey = getSavedGeminiKey();
   const quotaBefore = getClientDailyQuota();
@@ -630,6 +631,7 @@ async function directMobileGeminiEnrich(params: {
     allowedTypeTags: TYPE_TAGS,
     allowWebSearch: needSearch,
     reanalyze: Boolean(params.forceRefresh),
+    uiLang: params.uiLang || 'tr',
   });
 
   const selectedModel = getSavedGeminiModel();
@@ -920,6 +922,7 @@ export async function enrichWordWithAI(params: {
   domains?: string[];
   onlyContexts?: boolean;
   forceRefresh?: boolean;
+  uiLang?: 'tr' | 'en' | 'ar';
 }): Promise<AIEnrichResponse> {
   const endpoint = resolveApiUrl('/api/ai-enrich');
   if (!endpoint) {
@@ -940,6 +943,7 @@ export async function enrichWordWithAI(params: {
         domains: params.domains || [],
         onlyContexts: Boolean(params.onlyContexts),
         forceRefresh: Boolean(params.forceRefresh),
+        uiLang: params.uiLang || 'tr',
         apiKey,
         model,
       }),

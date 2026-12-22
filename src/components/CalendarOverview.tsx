@@ -1,9 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { WordEntry } from '../types/kelimat';
-import { formatDateHeader, getTodayDateKey, TURKISH_MONTHS } from '../utils/arabic';
-
-const WEEKDAY_HEADERS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
+import { getTodayDateKey } from '../utils/arabic';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  formatDateHeaderLocalized,
+  MONTHS_BY_LANG,
+  SHORT_WEEKDAYS_MON_FIRST,
+} from '../i18n/translations';
 
 interface CalendarOverviewProps {
   groupedByDate: Array<[string, WordEntry[]]>;
@@ -40,15 +44,13 @@ function shiftMonth(spec: MonthSpec, delta: number): MonthSpec {
   };
 }
 
-function titleCaseTr(str: string): string {
-  if (!str) return '';
-  return str.charAt(0).toLocaleUpperCase('tr-TR') + str.slice(1).toLocaleLowerCase('tr-TR');
-}
-
 export const CalendarOverview = React.memo(function CalendarOverview({
   groupedByDate,
   renderRow,
 }: CalendarOverviewProps) {
+  const { t, lang } = useI18n();
+  const weekdayHeaders = SHORT_WEEKDAYS_MON_FIRST[lang];
+  const monthNames = MONTHS_BY_LANG[lang];
   const todayKey = useMemo(() => getTodayDateKey(), []);
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
 
@@ -127,24 +129,24 @@ export const CalendarOverview = React.memo(function CalendarOverview({
       {/* Control Strip & Density Scale */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-2">
-          <div className="inline-flex border border-[var(--border-subtle)] bg-[var(--bg-elevated)] divide-x divide-[var(--border-subtle)]">
+          <div className="inline-flex border border-[var(--border-subtle)] bg-[var(--bg-elevated)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse">
             <button
               type="button"
               onClick={() => setEndMonth((m) => shiftMonth(m, -1))}
               className="h-9 w-9 flex items-center justify-center hover:bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors"
-              title="Önceki ay"
-              aria-label="Önceki aya git"
+              title={t('calPrevMonth')}
+              aria-label={t('calPrevMonth')}
             >
-              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+              <ChevronLeft className="w-4 h-4 rtl:rotate-180" strokeWidth={2} />
             </button>
             <button
               type="button"
               onClick={() => setEndMonth((m) => shiftMonth(m, 1))}
               className="h-9 w-9 flex items-center justify-center hover:bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors"
-              title="Sonraki ay"
-              aria-label="Sonraki aya git"
+              title={t('calNextMonth')}
+              aria-label={t('calNextMonth')}
             >
-              <ChevronRight className="w-4 h-4" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 rtl:rotate-180" strokeWidth={2} />
             </button>
           </div>
 
@@ -153,15 +155,15 @@ export const CalendarOverview = React.memo(function CalendarOverview({
             onClick={handleJumpToday}
             className="h-9 px-3.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors"
           >
-            Bugüne git
+            {t('calJumpToday')}
           </button>
         </div>
 
         {/* Electric Blue Opacity Legend */}
         <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
-          <span>Yoğunluk:</span>
+          <span>{t('calDensity')}</span>
           <span className="font-mono-swiss text-[11px]">0</span>
-          <div className="flex items-center gap-1" aria-label="Kelime yoğunluğu renk ölçeği">
+          <div className="flex items-center gap-1" aria-label={t('calDensityAria')}>
             {legendSteps.map((step, idx) => {
               const alpha = step === 0 ? 0 : Number((0.14 + 0.86 * step).toFixed(2));
               return (
@@ -175,8 +177,8 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                   }
                   title={
                     step === 0
-                      ? '0 kayıt'
-                      : `~${Math.max(1, Math.round(step * maxDayCount))} kayıt`
+                      ? t('recordCount', { count: 0 })
+                      : `~${t('recordCount', { count: Math.max(1, Math.round(step * maxDayCount)) })}`
                   }
                 />
               );
@@ -207,16 +209,16 @@ export const CalendarOverview = React.memo(function CalendarOverview({
             >
               <div className="flex items-baseline justify-between mb-5">
                 <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-[var(--text-primary)]">
-                  {titleCaseTr(TURKISH_MONTHS[mSpec.monthIndex])} {mSpec.year}
+                  {monthNames[mSpec.monthIndex]} {mSpec.year}
                 </h2>
                 <span className="font-mono-swiss text-xs text-[var(--text-muted)]">
-                  {monthActiveDays} gün / {monthTotal} kayıt
+                  {t('calMonthSummary', { days: monthActiveDays, count: monthTotal })}
                 </span>
               </div>
 
               {/* Weekday Header */}
               <div className="grid grid-cols-7 gap-1.5 mb-2">
-                {WEEKDAY_HEADERS.map((wd) => (
+                {weekdayHeaders.map((wd) => (
                   <div
                     key={wd}
                     className="py-1 text-center text-[11px] font-medium text-[var(--text-muted)]"
@@ -249,7 +251,12 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                       type="button"
                       onClick={() => handleSelectDay(dateKey)}
                       aria-pressed={isSelected}
-                      title={`${dayNum} ${titleCaseTr(TURKISH_MONTHS[mSpec.monthIndex])} ${mSpec.year} — ${count} kelime`}
+                      title={t('calTooltipDay', {
+                        day: dayNum,
+                        month: monthNames[mSpec.monthIndex],
+                        year: mSpec.year,
+                        count,
+                      })}
                       style={
                         count > 0
                           ? {
@@ -258,7 +265,7 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                             }
                           : undefined
                       }
-                      className={`relative aspect-square p-2 flex flex-col justify-between text-left border transition-colors focus:outline-none ${
+                      className={`relative aspect-square p-2 flex flex-col justify-between text-start border transition-colors focus:outline-none ${
                         count === 0
                           ? 'bg-[var(--bg-app)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                           : 'border-transparent hover:border-[var(--border-strong)]'
@@ -273,13 +280,13 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                         {isToday && (
                           <span
                             className="w-1.5 h-1.5 bg-[var(--signal-red)] shrink-0"
-                            title="Bugün"
+                            title={t('today')}
                           />
                         )}
                       </div>
 
                       {count > 0 && (
-                        <div className="w-full text-right leading-none">
+                        <div className="w-full text-end leading-none">
                           <span
                             className={`font-mono-swiss text-[11px] font-semibold ${
                               useWhiteText ? 'text-white/95' : 'text-[var(--accent-text)]'
@@ -303,7 +310,10 @@ export const CalendarOverview = React.memo(function CalendarOverview({
         {selectedDateKey ? (
           <section className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
             {(() => {
-              const { dayNum, monthName, year, dayName } = formatDateHeader(selectedDateKey);
+              const { dayNum, monthName, year, dayName } = formatDateHeaderLocalized(
+                selectedDateKey,
+                lang
+              );
               const prevDate =
                 selectedPopulatedIndex > 0 ? populatedDatesAsc[selectedPopulatedIndex - 1] : null;
               const nextDate =
@@ -319,15 +329,15 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                         {dayNum}
                       </span>
                       <span className="font-display text-base font-semibold text-[var(--text-primary)]">
-                        {titleCaseTr(monthName)} {year}
+                        {monthName} {year}
                       </span>
                       <span className="text-xs text-[var(--text-secondary)]">
-                        {dayName} · {selectedEntries.length} kayıt
+                        {dayName} · {t('recordCount', { count: selectedEntries.length })}
                       </span>
                       {selectedDateKey === todayKey && (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--signal-red)]">
                           <span className="w-1.5 h-1.5 bg-[var(--signal-red)]" />
-                          Bugün
+                          {t('today')}
                         </span>
                       )}
                     </div>
@@ -338,10 +348,10 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                           type="button"
                           onClick={() => setSelectedDateKey(prevDate)}
                           className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors"
-                          title="Önceki dolu gün"
+                          title={t('calPrevDayTitle')}
                         >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                          Önceki
+                          <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                          {t('calPrevDay')}
                         </button>
                       )}
                       {nextDate && (
@@ -349,18 +359,18 @@ export const CalendarOverview = React.memo(function CalendarOverview({
                           type="button"
                           onClick={() => setSelectedDateKey(nextDate)}
                           className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors"
-                          title="Sonraki dolu gün"
+                          title={t('calNextDayTitle')}
                         >
-                          Sonraki
-                          <ChevronRight className="w-3.5 h-3.5" />
+                          {t('calNextDay')}
+                          <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => setSelectedDateKey(null)}
                         className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                        title="Listeyi kapat"
-                        aria-label="Seçili gün listesini kapat"
+                        title={t('calCloseList')}
+                        aria-label={t('calCloseList')}
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -369,7 +379,7 @@ export const CalendarOverview = React.memo(function CalendarOverview({
 
                   {selectedEntries.length === 0 ? (
                     <div className="py-10 text-center text-sm text-[var(--text-secondary)]">
-                      Bu tarihte kayıtlı kelime bulunmuyor.
+                      {t('calEmptyDay')}
                     </div>
                   ) : (
                     <div className="divide-y divide-[var(--border-subtle)]">
@@ -382,7 +392,7 @@ export const CalendarOverview = React.memo(function CalendarOverview({
           </section>
         ) : (
           <div className="border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-6 text-center text-sm text-[var(--text-secondary)]">
-            Kelime listesini incelemek için takvimden herhangi bir güne tıklayın.
+            {t('calPromptClick')}
           </div>
         )}
       </div>

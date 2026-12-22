@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 
 interface AudioPlayerProps {
   blob?: Blob | null;
@@ -12,6 +13,7 @@ export const AudioPlayer = React.memo(function AudioPlayer({
   src,
   compact = false,
 }: AudioPlayerProps) {
+  const { t } = useI18n();
   const [url, setUrl] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -62,11 +64,11 @@ export const AudioPlayer = React.memo(function AudioPlayer({
             ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)]'
             : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
         } ${compact ? 'px-2 py-1 text-xs' : 'px-3 py-1.5 text-xs font-mono-swiss uppercase tracking-wider'}`}
-        title="Sesi Oynat / Durdur"
-        aria-label={playing ? 'Sesi durdur' : 'Sesi oynat'}
+        title={t('audioPlayTitle')}
+        aria-label={playing ? t('audioStop') : t('audioPlay')}
       >
         <Volume2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-        {!compact && <span>{playing ? 'DURDUR' : 'DİNLE'}</span>}
+        {!compact && <span>{playing ? t('audioStop') : t('audioPlay')}</span>}
       </button>
     </div>
   );
@@ -83,10 +85,11 @@ interface BlobImageProps {
 export const BlobImage = React.memo(function BlobImage({
   blob,
   src,
-  alt = 'Görsel',
+  alt,
   className = '',
   onClick,
 }: BlobImageProps) {
+  const { t } = useI18n();
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -113,7 +116,7 @@ export const BlobImage = React.memo(function BlobImage({
   return (
     <img
       src={url}
-      alt={alt}
+      alt={alt || t('imageAltDefault')}
       loading="lazy"
       decoding="async"
       onClick={onClick}

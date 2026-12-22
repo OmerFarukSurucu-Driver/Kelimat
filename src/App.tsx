@@ -15,16 +15,19 @@ import {
   LogOut,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sun,
   Tag,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { LanguageSwitcher, useI18n } from './i18n/I18nContext';
 import { AuthGateView } from './components/AuthGateView';
 import { DailyFlowView } from './components/DailyFlowView';
 import { IntroSplash } from './components/IntroSplash';
@@ -44,6 +47,16 @@ import { getSupabaseClient } from './services/supabaseClient';
 import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
 import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
 import { db } from './utils/db';
+import {
+  applyOutboxToEntries,
+  enqueueOfflineDelete,
+  enqueueOfflineUpsert,
+  flushOfflineOutbox,
+  getOfflineOutbox,
+  loadOfflineSnapshot,
+  removeOfflineOutboxItem,
+  saveOfflineSnapshot,
+} from './utils/offlineStore';
 import {
   computeDueStats,
   getLastBrowserNotifAt,
@@ -67,12 +80,26 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+function isLikelyNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('offline') ||
+    msg.includes('err_internet_disconnected')
+  );
+}
+
 interface ConfirmState {
   message: string;
   onConfirm: () => Promise<void> | void;
 }
 
 export default function App() {
+  const { lang, t } = useI18n();
   const [authUser, setAuthUser] = useState<SupabaseUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authRevision, setAuthRevision] = useState(0);
@@ -122,6 +149,20 @@ export default function App() {
   const [dailyNewLimit, setDailyNewLimit] = useState(() => getSavedDailyNewLimit());
   const [reminderEnabled, setReminderEnabled] = useState(() => getReminderEnabled());
   const [reminderSnoozedUntil, setReminderSnoozedUntil] = useState(() => getReminderSnoozeUntil());
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const syncingRef = useRef(false);
+  const lastSyncedAtRef = useRef<number>(0);
+  const entriesRef = useRef<WordEntry[]>([]);
+  const customSourcesRef = useRef<PressSource[]>([]);
+  entriesRef.current = entries;
+  customSourcesRef.current = pressSources.filter(
+    (s) => !DEFAULT_PRESS_SOURCES.some((d) => d.id === s.id)
+  );
 
   useEffect(() => {
     const refreshClock = () => setNowTick(Date.now());
@@ -151,7 +192,7 @@ export default function App() {
     };
     const onInstalled = () => {
       setInstallPrompt(null);
-      showToast('Kelimat cihaza uygulama olarak kuruldu.');
+      showToast(t('toastInstalled'));
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
@@ -251,7 +292,7 @@ export default function App() {
 
   const authUserId = authUser?.id ?? null;
 
-  // Load authenticated user's private cloud entries (new accounts start completely empty!)
+  // Offline-first workspace loader: instant local IndexedDB cache + background cloud sync
   useEffect(() => {
     if (!authUserId) {
       setEntries([]);
@@ -259,6 +300,8 @@ export default function App() {
       setDetailEntryId(null);
       setEditingEntry(null);
       setShowSettings(false);
+      setPendingSyncCount(0);
+      setLastSyncedAt(null);
       setLoading(false);
       return;
     }
@@ -267,29 +310,77 @@ export default function App() {
     setLoading(true);
 
     async function loadUserWorkspace(userId: string) {
+      // 1. Instant local snapshot restore (works 100% offline in subway/airplane mode!)
+      const [snapshot, initialOutbox, localLegacy] = await Promise.all([
+        loadOfflineSnapshot(userId),
+        getOfflineOutbox(userId),
+        db.getAllEntries().catch(() => [] as WordEntry[]),
+      ]);
+      if (!mounted) return;
+
+      setLegacyLocalCount(localLegacy.length);
+      setPendingSyncCount(initialOutbox.length);
+
+      const hasLocalData = Boolean(snapshot) || initialOutbox.length > 0;
+      if (hasLocalData) {
+        const mergedLocal = applyOutboxToEntries(snapshot?.entries || [], initialOutbox);
+        setEntries(mergedLocal);
+        setPressSources([...DEFAULT_PRESS_SOURCES, ...(snapshot?.customSources || [])]);
+        if (snapshot?.updatedAt) {
+          setLastSyncedAt(snapshot.updatedAt);
+          lastSyncedAtRef.current = snapshot.updatedAt;
+        }
+        setLoading(false);
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!hasLocalData) {
+          setEntries([]);
+          setLoading(false);
+        } else {
+          showToast(t('toastLoadedFromCache'));
+        }
+        return;
+      }
+
+      // 2. Online: flush any queued offline mutations FIRST, then pull fresh cloud state
       try {
-        const [cloudEntries, cloudSources, localLegacy] = await Promise.all([
+        syncingRef.current = true;
+        setSyncing(true);
+        const { remainingOutbox } = await flushOfflineOutbox(
+          userId,
+          upsertCloudEntry,
+          deleteCloudEntry
+        );
+        const [cloudEntries, cloudSources] = await Promise.all([
           fetchCloudEntries(userId),
           fetchCloudPressSources(userId),
-          db.getAllEntries().catch(() => [] as WordEntry[]),
         ]);
 
         if (!mounted) return;
-        setEntries([...cloudEntries].sort((a, b) => b.createdAt - a.createdAt));
+        const merged = applyOutboxToEntries(cloudEntries, remainingOutbox);
+        const now = Date.now();
+        setEntries(merged);
         setPressSources([...DEFAULT_PRESS_SOURCES, ...cloudSources]);
-        setLegacyLocalCount(localLegacy.length);
+        setPendingSyncCount(remainingOutbox.length);
+        lastSyncedAtRef.current = now;
+        setLastSyncedAt(now);
         setLoading(false);
+        await saveOfflineSnapshot(userId, merged, cloudSources);
       } catch (err) {
         console.error('Cloud load error:', err);
         if (mounted) {
-          showToast(
-            err instanceof Error
-              ? err.message
-              : 'Bulut veritabanı okunamadı. Supabase SQL şemasının kurulu olduğundan emin olun.'
-          );
-          setEntries([]);
+          if (!hasLocalData) {
+            showToast(err instanceof Error ? err.message : t('toastCloudLoadErr'));
+            setEntries([]);
+          } else if (isLikelyNetworkError(err)) {
+            showToast(t('toastLoadedFromCache'));
+          }
           setLoading(false);
         }
+      } finally {
+        syncingRef.current = false;
+        if (mounted) setSyncing(false);
       }
     }
 
@@ -297,7 +388,104 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [authUserId, showToast]);
+  }, [authUserId, showToast, t]);
+
+  // Manual & auto-resume cloud synchronization (pushes offline queue + pulls latest cloud state)
+  const handleSyncNow = useCallback(
+    async (options?: { silent?: boolean; force?: boolean }) => {
+      if (!authUserId || syncingRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        if (!options?.silent) {
+          showToast(t('toastOfflineCannotSync'));
+        }
+        return;
+      }
+      if (
+        options?.silent &&
+        !options?.force &&
+        Date.now() - lastSyncedAtRef.current < 15_000
+      ) {
+        return;
+      }
+
+      syncingRef.current = true;
+      setSyncing(true);
+      try {
+        const { flushedCount, remainingOutbox } = await flushOfflineOutbox(
+          authUserId,
+          upsertCloudEntry,
+          deleteCloudEntry
+        );
+        const [cloudEntries, cloudSources] = await Promise.all([
+          fetchCloudEntries(authUserId),
+          fetchCloudPressSources(authUserId),
+        ]);
+        const merged = applyOutboxToEntries(cloudEntries, remainingOutbox);
+        const now = Date.now();
+        setEntries(merged);
+        setPressSources([...DEFAULT_PRESS_SOURCES, ...cloudSources]);
+        setPendingSyncCount(remainingOutbox.length);
+        setNowTick(now);
+        lastSyncedAtRef.current = now;
+        setLastSyncedAt(now);
+        await saveOfflineSnapshot(authUserId, merged, cloudSources);
+
+        if (flushedCount > 0) {
+          showToast(t('toastSyncedWithPush', { pushed: flushedCount }));
+        } else if (!options?.silent) {
+          showToast(t('toastSynced', { count: merged.length }));
+        }
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+        }
+        if (!options?.silent) {
+          showToast(err instanceof Error ? err.message : t('toastSyncFailed'));
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [authUserId, showToast, t]
+  );
+
+  // Track online/offline status & auto-sync on reconnect / tab focus / mobile resume
+  useEffect(() => {
+    const onOffline = () => setIsOnline(false);
+    const onOnline = () => {
+      setIsOnline(true);
+      if (authUserId) {
+        handleSyncNow({ silent: true, force: true });
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && authUserId && navigator.onLine) {
+        handleSyncNow({ silent: true });
+      }
+    };
+
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+
+    let nativeListener: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (Capacitor.isNativePlatform()) {
+      nativeListener = CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && authUserId && navigator.onLine) {
+          handleSyncNow({ silent: true });
+        }
+      });
+    }
+
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      nativeListener?.then((h) => h.remove()).catch(() => {});
+    };
+  }, [authUserId, handleSyncNow]);
 
   // Global ESC key to close top-most modal cleanly
   useEffect(() => {
@@ -317,72 +505,154 @@ export default function App() {
   const handleSaveEntry = useCallback(
     async (entry: WordEntry) => {
       if (!authUserId) {
-        throw new Error('Oturum bulunamadı. Lütfen tekrar giriş yapın.');
+        throw new Error(t('toastSessionMissing'));
       }
-      try {
-        const saved = await upsertCloudEntry(authUserId, {
-          ...entry,
-          wordPlain: stripHarakat(entry.word),
-        });
-        setEntries((prev) => {
-          const exists = prev.some((e) => e.id === saved.id);
-          const next = exists
-            ? prev.map((e) => (e.id === saved.id ? saved : e))
-            : [saved, ...prev];
-          return next.sort((a, b) => b.createdAt - a.createdAt);
-        });
+      const prepared: WordEntry = {
+        ...entry,
+        wordPlain: stripHarakat(entry.word),
+      };
+
+      const applyLocalList = (item: WordEntry) => {
+        const exists = entriesRef.current.some((e) => e.id === item.id);
+        const next = exists
+          ? entriesRef.current.map((e) => (e.id === item.id ? item : e))
+          : [item, ...entriesRef.current];
+        const sorted = next.sort((a, b) => b.createdAt - a.createdAt);
+        setEntries(sorted);
+        saveOfflineSnapshot(authUserId, sorted, customSourcesRef.current);
+      };
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        applyLocalList(prepared);
+        await enqueueOfflineUpsert(authUserId, prepared);
+        const q = await getOfflineOutbox(authUserId);
+        setPendingSyncCount(q.length);
         setEditingEntry(null);
-        showToast('Kayıt hesabına kaydedildi.');
+        showToast(t('toastOfflineSaved'));
+        return;
+      }
+
+      try {
+        const saved = await upsertCloudEntry(authUserId, prepared);
+        await removeOfflineOutboxItem(authUserId, saved.id);
+        const q = await getOfflineOutbox(authUserId);
+        setPendingSyncCount(q.length);
+        applyLocalList(saved);
+        setEditingEntry(null);
+        showToast(t('toastEntrySaved'));
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Kayıt buluta yazılamadı.';
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+          applyLocalList(prepared);
+          await enqueueOfflineUpsert(authUserId, prepared);
+          const q = await getOfflineOutbox(authUserId);
+          setPendingSyncCount(q.length);
+          setEditingEntry(null);
+          showToast(t('toastOfflineSaved'));
+          return;
+        }
+        const msg = err instanceof Error ? err.message : t('toastEntrySaveErr');
         showToast(msg);
         throw err instanceof Error ? err : new Error(msg);
       }
     },
-    [authUserId, showToast]
+    [authUserId, showToast, t]
   );
 
   const handleUpdateEntrySilent = useCallback(
     async (entry: WordEntry) => {
       if (!authUser) return;
+      const uid = authUser.id;
       const normalized: WordEntry = {
         ...entry,
         wordPlain: stripHarakat(entry.word),
       };
-      setEntries((prev) => prev.map((e) => (e.id === normalized.id ? normalized : e)));
+      const nextLocal = entriesRef.current.map((e) => (e.id === normalized.id ? normalized : e));
+      setEntries(nextLocal);
+      saveOfflineSnapshot(uid, nextLocal, customSourcesRef.current);
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        await enqueueOfflineUpsert(uid, normalized);
+        const q = await getOfflineOutbox(uid);
+        setPendingSyncCount(q.length);
+        return;
+      }
+
       try {
-        const saved = await upsertCloudEntry(authUser.id, normalized);
-        setEntries((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+        const saved = await upsertCloudEntry(uid, normalized);
+        await removeOfflineOutboxItem(uid, saved.id);
+        const q = await getOfflineOutbox(uid);
+        setPendingSyncCount(q.length);
+        const nextCloud = entriesRef.current.map((e) => (e.id === saved.id ? saved : e));
+        setEntries(nextCloud);
+        saveOfflineSnapshot(uid, nextCloud, customSourcesRef.current);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız.');
+        if (isLikelyNetworkError(err)) {
+          setIsOnline(false);
+          await enqueueOfflineUpsert(uid, normalized);
+          const q = await getOfflineOutbox(uid);
+          setPendingSyncCount(q.length);
+          return;
+        }
+        showToast(err instanceof Error ? err.message : t('toastSyncFailed'));
       }
     },
-    [authUser, showToast]
+    [authUser, showToast, t]
   );
 
   const handleDeleteEntry = useCallback(
     (id: string) => {
       if (!authUser) return;
+      const uid = authUser.id;
       const target = entries.find((e) => e.id === id);
       if (!target) return;
       setConfirmState({
-        message:
-          'Bu kelime kaydını ve bağlı tüm basın örneklerini kalıcı olarak silmek istiyor musunuz?',
+        message: t('confirmDeleteEntry'),
         onConfirm: async () => {
-          try {
-            await deleteCloudEntry(authUser.id, target);
-            setEntries((prev) => prev.filter((e) => e.id !== id));
+          const removeLocally = () => {
+            const next = entriesRef.current.filter((e) => e.id !== id);
+            setEntries(next);
             setDetailEntryId((curr) => (curr === id ? null : curr));
             setConfirmState(null);
-            showToast('Kayıt hesabınızdan silindi.');
+            saveOfflineSnapshot(uid, next, customSourcesRef.current);
+          };
+
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            setIsOnline(false);
+            removeLocally();
+            await enqueueOfflineDelete(uid, target);
+            const q = await getOfflineOutbox(uid);
+            setPendingSyncCount(q.length);
+            showToast(t('toastOfflineDeleted'));
+            return;
+          }
+
+          try {
+            await deleteCloudEntry(uid, target);
+            await removeOfflineOutboxItem(uid, id);
+            const q = await getOfflineOutbox(uid);
+            setPendingSyncCount(q.length);
+            removeLocally();
+            showToast(t('toastEntryDeleted'));
           } catch (err) {
+            if (isLikelyNetworkError(err)) {
+              setIsOnline(false);
+              removeLocally();
+              await enqueueOfflineDelete(uid, target);
+              const q = await getOfflineOutbox(uid);
+              setPendingSyncCount(q.length);
+              showToast(t('toastOfflineDeleted'));
+              return;
+            }
             setConfirmState(null);
-            showToast(err instanceof Error ? err.message : 'Kayıt silinemedi.');
+            showToast(err instanceof Error ? err.message : t('toastEntryDeleteErr'));
           }
         },
       });
     },
-    [authUser, entries, showToast]
+    [authUser, entries, showToast, t]
   );
 
   // Deferred Search & Tag Filter (keeps typing 60fps even with large archives)
@@ -454,8 +724,8 @@ export default function App() {
     if (nowTick - lastSent < COOLDOWN_MS) return;
 
     try {
-      const notif = new Notification('Kelimat — Tekrar Vakti', {
-        body: `Tekrar süresi gelen ${dueScheduledCount} kelimen seni bekliyor.`,
+      const notif = new Notification(t('notifTitle'), {
+        body: t('notifBody', { count: dueScheduledCount }),
         icon: './icon-192.png',
         silent: true,
         tag: 'kelimat-srs-due',
@@ -469,7 +739,7 @@ export default function App() {
     } catch {
       // ignore Notification constructor restrictions on mobile WebViews
     }
-  }, [authUser, reminderEnabled, activeTab, dueScheduledCount, nowTick]);
+  }, [authUser, reminderEnabled, activeTab, dueScheduledCount, nowTick, t]);
 
   const handleChangeDailyNewLimit = useCallback((limit: number) => {
     setDailyNewLimit(limit);
@@ -480,12 +750,12 @@ export default function App() {
     if (reminderEnabled) {
       setReminderEnabled(false);
       persistReminderEnabled(false);
-      showToast('Sessiz tekrar bildirimi kapatıldı.');
+      showToast(t('toastReminderOff'));
       return;
     }
     if (typeof window !== 'undefined' && 'Notification' in window) {
       if (Notification.permission === 'denied') {
-        showToast('Tarayıcı bildirim izni engelli — tarayıcı ayarlarından izin verebilirsiniz.');
+        showToast(t('toastReminderDenied'));
         return;
       }
       const perm =
@@ -493,14 +763,14 @@ export default function App() {
           ? 'granted'
           : await Notification.requestPermission().catch(() => 'denied' as NotificationPermission);
       if (perm !== 'granted') {
-        showToast('Bildirim izni verilmedi; yalnızca uygulama içi sakin davet gösterilecek.');
+        showToast(t('toastReminderNotGranted'));
         return;
       }
     }
     setReminderEnabled(true);
     persistReminderEnabled(true);
-    showToast('Vakti gelen kelimeler için sessiz bildirim açıldı.');
-  }, [reminderEnabled, showToast]);
+    showToast(t('toastReminderOn'));
+  }, [reminderEnabled, showToast, t]);
 
   const handleSnoozeInvitation = useCallback(() => {
     snoozeReminder(4);
@@ -552,9 +822,9 @@ export default function App() {
       if (!authUser) return;
       await saveCloudPressSources(authUser.id, customList);
       setPressSources([...DEFAULT_PRESS_SOURCES, ...customList]);
-      showToast('Basın kaynakları hesabına kaydedildi.');
+      showToast(t('toastSourcesSaved'));
     },
-    [authUser, showToast]
+    [authUser, showToast, t]
   );
 
   const handleImportEntries = useCallback(
@@ -566,12 +836,13 @@ export default function App() {
         for (const s of saved) existingMap.set(s.id, s);
         const merged = Array.from(existingMap.values()).sort((a, b) => b.createdAt - a.createdAt);
         setEntries(merged);
-        showToast(`${saved.length} kayıt hesabınıza başarıyla aktarıldı.`);
+        saveOfflineSnapshot(authUser.id, merged, customSourcesRef.current);
+        showToast(t('toastImported', { count: saved.length }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'İçe aktarma başarısız.');
+        showToast(err instanceof Error ? err.message : t('toastImportFailed'));
       }
     },
-    [authUser, entries, showToast]
+    [authUser, entries, showToast, t]
   );
 
   const handleMigrateLegacyLocal = useCallback(async () => {
@@ -587,11 +858,11 @@ export default function App() {
       for (const s of saved) existingMap.set(s.id, s);
       setEntries(Array.from(existingMap.values()).sort((a, b) => b.createdAt - a.createdAt));
       setLegacyLocalCount(0);
-      showToast(`${saved.length} eski yerel kayıt bulut hesabınıza aktarıldı.`);
+      showToast(t('toastMigrated', { count: saved.length }));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Yerel kayıt aktarımı başarısız.');
+      showToast(err instanceof Error ? err.message : t('toastMigrateFailed'));
     }
-  }, [authUser, entries, showToast]);
+  }, [authUser, entries, showToast, t]);
 
   const handleSignOut = useCallback(async () => {
     const sb = getSupabaseClient();
@@ -603,8 +874,8 @@ export default function App() {
     setShowSettings(false);
     setDetailEntryId(null);
     setEditingEntry(null);
-    showToast('Hesaptan çıkış yapıldı.');
-  }, [showToast]);
+    showToast(t('toastSignedOut'));
+  }, [showToast, t]);
 
   if (authChecking) {
     return (
@@ -614,7 +885,7 @@ export default function App() {
           <div className="text-center space-y-4 flex flex-col items-center">
             <KuficLogo variant="static" size={64} />
             <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-              OTURUM KONTROL EDİLİYOR...
+              {t('checkingSession')}
             </div>
           </div>
         </div>
@@ -655,12 +926,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('daily')}
-              className="flex items-center gap-2.5 text-left group min-h-[44px]"
-              aria-label="Kelimat Ana Sayfa"
+              className="flex items-center gap-2.5 text-start group min-h-[44px]"
+              aria-label={t('navHomeAria')}
             >
-              <KuficLogo variant="interactive" size={38} className="shrink-0" />
-              <span className="font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]">
-                KELİMAT
+              <KuficLogo variant="interactive" size={38} className="shrink-0" label={t('brandLogoLabel')} />
+              <span
+                className={
+                  lang === 'ar'
+                    ? 'font-arabic text-2xl font-bold text-[var(--text-primary)] leading-none'
+                    : 'font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]'
+                }
+              >
+                {t('brandWordmark')}
               </span>
             </button>
 
@@ -679,7 +956,7 @@ export default function App() {
                   strokeWidth={1.85}
                   aria-hidden="true"
                 />
-                Günlük Akış
+                {t('navDaily')}
               </button>
               <button
                 type="button"
@@ -695,7 +972,7 @@ export default function App() {
                   strokeWidth={1.85}
                   aria-hidden="true"
                 />
-                Etiketler
+                {t('navTags')}
               </button>
               <button
                 type="button"
@@ -711,7 +988,7 @@ export default function App() {
                   strokeWidth={1.85}
                   aria-hidden="true"
                 />
-                Tekrar
+                {t('navReview')}
                 <span
                   className={`font-mono-swiss text-[11px] px-1.5 py-0.5 leading-none font-semibold ${
                     dueStats.totalDue > 0
@@ -727,9 +1004,9 @@ export default function App() {
 
           <div className="flex items-center gap-2 flex-1 md:flex-initial justify-end">
             {activeTab !== 'anki' && (
-              <div className="relative flex-1 max-w-[260px]">
+              <div className="relative flex-1 max-w-[230px]">
                 <Search
-                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   strokeWidth={1.85}
                   aria-hidden="true"
                 />
@@ -737,15 +1014,15 @@ export default function App() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Arapça veya Türkçe ara..."
-                  className="w-full pl-9 pr-8 h-9 text-[13px] bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
+                  placeholder={t('searchPlaceholder')}
+                  className="w-full ps-9 pe-8 h-9 text-[13px] bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    aria-label="Aramayı temizle"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    aria-label={t('clearSearch')}
+                    className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -757,10 +1034,10 @@ export default function App() {
               type="button"
               onClick={() => setEditingEntry('new')}
               className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-3.5 h-9 min-w-[38px] text-[13px] font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-              aria-label="Yeni Kelime Ekle"
+              aria-label={t('newEntryAria')}
             >
               <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
-              <span className="hidden sm:inline">Yeni Kayıt</span>
+              <span className="hidden sm:inline">{t('newEntry')}</span>
             </button>
 
             {installPrompt && (
@@ -768,20 +1045,57 @@ export default function App() {
                 type="button"
                 onClick={handleInstallPWA}
                 className="h-9 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-                title="Kelimat uygulamasını cihazınıza kurun"
+                title={t('installAppTitle')}
               >
                 <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-                <span className="hidden lg:inline">Yükle</span>
+                <span className="hidden lg:inline">{t('installApp')}</span>
               </button>
             )}
 
-            <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] bg-[var(--bg-app)] shrink-0">
+            <LanguageSwitcher compact className="hidden sm:inline-flex" />
+
+            <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-app)] shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSyncNow()}
+                disabled={syncing}
+                className="relative h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] disabled:opacity-60 flex items-center justify-center transition-colors"
+                title={
+                  !isOnline
+                    ? t('offlineModeBadge')
+                    : lastSyncedAt
+                    ? `${t('syncTitle')} (${t('syncLastAt', {
+                        time: new Date(lastSyncedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                      })})`
+                    : t('syncTitle')
+                }
+                aria-label={syncing ? t('syncing') : t('syncNow')}
+              >
+                {!isOnline ? (
+                  <WifiOff className="w-4 h-4 text-[var(--signal-red)]" strokeWidth={1.85} aria-hidden="true" />
+                ) : (
+                  <RefreshCw
+                    className={`w-4 h-4 ${syncing ? 'animate-spin text-[var(--accent-text)]' : ''}`}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                )}
+                {pendingSyncCount > 0 && (
+                  <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 bg-[var(--signal-red)] text-white font-mono-swiss text-[9px] font-bold flex items-center justify-center leading-none">
+                    {pendingSyncCount > 9 ? '9+' : pendingSyncCount}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setDarkMode((d) => !d)}
                 className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title={darkMode ? 'Aydınlık Tema' : 'Karanlık Tema'}
-                aria-label={darkMode ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
+                title={darkMode ? t('themeLight') : t('themeDark')}
+                aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
               >
                 {darkMode ? (
                   <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
@@ -794,8 +1108,8 @@ export default function App() {
                 type="button"
                 onClick={() => setShowSettings(true)}
                 className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title="Hesap / Ayarlar / Yedekleme / Kaynaklar"
-                aria-label="Hesap, Ayarlar, Yedekleme ve Basın Kaynakları"
+                title={t('settingsTitle')}
+                aria-label={t('settingsAria')}
               >
                 <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -804,8 +1118,8 @@ export default function App() {
                 type="button"
                 onClick={handleSignOut}
                 className="h-9 w-9 hover:bg-[var(--signal-red-soft)] text-[var(--text-secondary)] hover:text-[var(--signal-red)] flex items-center justify-center transition-colors"
-                title={`Çıkış Yap (${authUser.email || ''})`}
-                aria-label="Hesaptan çıkış yap"
+                title={`${t('signOut')} (${authUser.email || ''})`}
+                aria-label={t('signOutAria')}
               >
                 <LogOut className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -816,12 +1130,38 @@ export default function App() {
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-16 pt-8">
+        {(!isOnline || pendingSyncCount > 0) && (
+          <div className="mb-5 px-4 py-2.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] border-s-2 border-s-[var(--signal-red)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+              <WifiOff className="w-3.5 h-3.5 text-[var(--signal-red)] shrink-0" aria-hidden="true" />
+              <span>{t('offlineBannerText')}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {pendingSyncCount > 0 && (
+                <span className="font-mono-swiss text-[11px] font-semibold text-[var(--signal-red)]">
+                  {t('offlinePendingBadge', { count: pendingSyncCount })}
+                </span>
+              )}
+              {isOnline && pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSyncNow()}
+                  disabled={syncing}
+                  className="px-2.5 h-7 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium transition-colors"
+                >
+                  {syncing ? t('syncing') : t('syncNow')}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {showGentleStudyInvite && (
           <div
             role="region"
-            aria-label="Tekrar daveti"
-            className={`mb-7 px-4 py-3 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] border-l-2 ${
-              dueScheduledCount > 0 ? 'border-l-[var(--signal-red)]' : 'border-l-[var(--accent)]'
+            aria-label={t('studyInviteRegion')}
+            className={`mb-7 px-4 py-3 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] border-s-2 ${
+              dueScheduledCount > 0 ? 'border-s-[var(--signal-red)]' : 'border-s-[var(--accent)]'
             } flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
           >
             <div className="flex items-center gap-2.5 text-xs sm:text-[13px] text-[var(--text-secondary)]">
@@ -834,19 +1174,19 @@ export default function App() {
               <span>
                 {dueScheduledCount > 0 ? (
                   <>
-                    Tekrar vakti gelen{' '}
+                    {t('studyInviteDuePrefix')}{' '}
                     <strong className="text-[var(--text-primary)] font-semibold">
-                      {dueScheduledCount} kelime
+                      {t('studyInviteDueCount', { count: dueScheduledCount })}
                     </strong>{' '}
-                    seni bekliyor — kısa bir tazeleme yapmak ister misin?
+                    {t('studyInviteDueSuffix')}
                   </>
                 ) : (
                   <>
-                    Bugün çalışmaya hazır{' '}
+                    {t('studyInviteNewPrefix')}{' '}
                     <strong className="text-[var(--text-primary)] font-semibold">
-                      {dueStats.newCount} yeni kelime
+                      {t('studyInviteNewCount', { count: dueStats.newCount })}
                     </strong>{' '}
-                    var.
+                    {t('studyInviteNewSuffix')}
                   </>
                 )}
               </span>
@@ -857,15 +1197,15 @@ export default function App() {
                 onClick={() => setActiveTab('anki')}
                 className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium transition-colors"
               >
-                Tekrara Geç
+                {t('goToReview')}
               </button>
               <button
                 type="button"
                 onClick={handleSnoozeInvitation}
                 className="px-2.5 h-8 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-                title="4 saat boyunca gizle"
+                title={t('snooze4hTitle')}
               >
-                Sonra
+                {t('later')}
               </button>
             </div>
           </div>
@@ -873,7 +1213,7 @@ export default function App() {
 
         {loading ? (
           <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-            VERİTABANI YÜKLENİYOR...
+            {t('loadingDatabase')}
           </div>
         ) : activeTab === 'daily' ? (
           <DailyFlowView
@@ -898,7 +1238,7 @@ export default function App() {
           <Suspense
             fallback={
               <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-                TEKRAR MODÜLÜ YÜKLENİYOR...
+                {t('loadingReviewModule')}
               </div>
             }
           >
@@ -918,7 +1258,7 @@ export default function App() {
 
       {/* MOBILE BOTTOM NAVIGATION */}
       <nav
-        aria-label="Alt navigasyon"
+        aria-label={t('bottomNavAria')}
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-3 pb-safe"
       >
         <button
@@ -932,7 +1272,7 @@ export default function App() {
           }`}
         >
           <Calendar className="w-4 h-4" strokeWidth={activeTab === 'daily' ? 2.1 : 1.75} aria-hidden="true" />
-          Günlük
+          {t('navDailyShort')}
         </button>
         <button
           type="button"
@@ -945,7 +1285,7 @@ export default function App() {
           }`}
         >
           <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.1 : 1.75} aria-hidden="true" />
-          Etiketler
+          {t('navTags')}
         </button>
         <button
           type="button"
@@ -965,7 +1305,7 @@ export default function App() {
               </span>
             )}
           </div>
-          Tekrar
+          {t('navReview')}
         </button>
       </nav>
 
@@ -1003,6 +1343,10 @@ export default function App() {
             userName={userDisplayName}
             legacyLocalCount={legacyLocalCount}
             onMigrateLegacyLocal={handleMigrateLegacyLocal}
+            syncing={syncing}
+            lastSyncedAt={lastSyncedAt}
+            onSyncNow={() => handleSyncNow()}
+            onChangeDailyNewLimit={handleChangeDailyNewLimit}
             onSignOut={handleSignOut}
             entries={entries}
             pressSources={pressSources}
@@ -1024,8 +1368,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => setLightboxBlob(null)}
-            className="absolute top-4 right-4 bg-[var(--bg-elevated)] text-[var(--text-primary)] p-2 border border-[var(--border-strong)]"
-            aria-label="Görseli kapat"
+            className="absolute top-4 end-4 bg-[var(--bg-elevated)] text-[var(--text-primary)] p-2 border border-[var(--border-strong)]"
+            aria-label={t('closeImage')}
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -1043,7 +1387,7 @@ export default function App() {
           <div className="bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] max-w-md w-full p-6">
             <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--signal-red)] mb-2 font-semibold flex items-center gap-2">
               <span className="w-2 h-2 bg-[var(--signal-red)] inline-block" />
-              ONAY GEREKLİ
+              {t('confirmRequired')}
             </div>
             <p className="text-sm text-[var(--text-primary)] mb-6 leading-relaxed">
               {confirmState.message}
@@ -1054,14 +1398,14 @@ export default function App() {
                 onClick={() => setConfirmState(null)}
                 className="px-4 min-h-[44px] text-xs font-semibold uppercase tracking-wider border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors"
               >
-                Vazgeç
+                {t('cancel')}
               </button>
               <button
                 type="button"
                 onClick={confirmState.onConfirm}
                 className="px-4 min-h-[44px] text-xs font-semibold uppercase tracking-wider bg-[var(--signal-red)] text-white hover:bg-[var(--signal-red-hover)] transition-colors"
               >
-                Sil
+                {t('delete')}
               </button>
             </div>
           </div>

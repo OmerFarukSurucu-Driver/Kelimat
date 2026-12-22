@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useI18n } from '../i18n/I18nContext';
 import { KuficLogo } from './KuficLogo';
 
 interface IntroSplashProps {
@@ -12,6 +13,7 @@ interface IntroSplashProps {
  * transforming the entire emblem into Signal Red before revealing Kelimat.
  */
 export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
+  const { lang, t } = useI18n();
   const [fading, setFading] = useState(false);
 
   useEffect(() => {
@@ -67,13 +69,19 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
             variant="intro"
             size={220}
             className="w-44 h-44 sm:w-56 sm:h-56"
-            label="Kelimat Kûfî Açılış Logosu"
+            label={t('introLogoLabel')}
           />
         </div>
 
         <div className="intro-wordmark-animate flex flex-col items-center gap-2">
-          <div className="font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[var(--text-primary)] pl-[0.22em]">
-            KELİMAT
+          <div
+            className={
+              lang === 'ar'
+                ? 'font-arabic text-4xl sm:text-5xl font-bold text-[var(--text-primary)] leading-none'
+                : 'font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[var(--text-primary)] pl-[0.22em]'
+            }
+          >
+            {t('brandWordmark')}
           </div>
           <div className="w-12 h-[2px] bg-[var(--signal-red)]" />
         </div>
@@ -81,7 +89,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
 
       {/* Quiet bottom skip hint */}
       <div className="fixed bottom-6 font-mono-swiss text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
-        Geçmek için dokunun
+        {t('introSkipHint')}
       </div>
     </div>
   );

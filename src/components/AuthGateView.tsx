@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Loader2, LogIn, Moon, Settings2, Sun, UserPlus } from 'lucide-react';
 import { KuficLogo } from './KuficLogo';
+import { LanguageSwitcher, useI18n } from '../i18n/I18nContext';
+import type { TranslationKey } from '../i18n/translations';
 import {
   getSupabaseClient,
   getSupabaseConfig,
@@ -16,25 +18,28 @@ interface AuthGateViewProps {
 
 type AuthMode = 'login' | 'signup' | 'reset';
 
-function mapAuthErrorTR(msg: string): string {
+function mapAuthError(
+  msg: string,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string
+): string {
   const lower = msg.toLowerCase();
   if (lower.includes('invalid login credentials')) {
-    return 'E-posta veya şifre hatalı. Kontrol edip tekrar deneyin.';
+    return t('authErrInvalidCreds');
   }
   if (lower.includes('email not confirmed')) {
-    return 'E-posta adresiniz henüz doğrulanmamış. Gelen kutunuzdaki onay bağlantısına tıklayın.';
+    return t('authErrNotConfirmed');
   }
   if (lower.includes('user already registered')) {
-    return 'Bu e-posta adresiyle zaten bir hesap kayıtlı. Giriş Yap sekmesini kullanın.';
+    return t('authErrAlreadyRegistered');
   }
   if (lower.includes('password should be at least')) {
-    return 'Şifre en az 6 karakter olmalıdır.';
+    return t('authErrPasswordMin');
   }
   if (lower.includes('rate limit') || lower.includes('too many')) {
-    return 'Çok fazla deneme yapıldı. Lütfen 1 dakika bekleyip tekrar deneyin.';
+    return t('authErrRateLimit');
   }
   if (lower.includes('invalid email')) {
-    return 'Geçerli bir e-posta adresi girin.';
+    return t('authErrInvalidEmail');
   }
   return msg;
 }
@@ -44,6 +49,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   onToggleDarkMode,
   onAuthSuccess,
 }) => {
+  const { t, lang } = useI18n();
   const [configured, setConfigured] = useState(() => isSupabaseConfigured());
   const [showConfigPanel, setShowConfigPanel] = useState(() => !isSupabaseConfigured());
 
@@ -71,13 +77,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     const trimmedUrl = sbUrl.trim().replace(/\/+$/, '');
     const trimmedKey = sbAnonKey.trim();
     if (!trimmedUrl.startsWith('https://') || trimmedKey.length < 20) {
-      setErrorMsg('Geçerli bir Supabase Project URL (https://...) ve Publishable/Anon Key girin.');
+      setErrorMsg(t('authConfigInvalid'));
       return;
     }
     saveLocalSupabaseConfig(trimmedUrl, trimmedKey);
     setConfigured(true);
     setShowConfigPanel(false);
-    setInfoMsg('Supabase bağlantısı kaydedildi. Şimdi hesabınızla giriş yapabilir veya kayıt olabilirsiniz.');
+    setInfoMsg(t('authConfigSaved'));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -88,13 +94,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     const sb = getSupabaseClient();
     if (!sb) {
       setShowConfigPanel(true);
-      setErrorMsg('Önce Supabase bağlantı bilgilerini girin.');
+      setErrorMsg(t('authConfigMissing'));
       return;
     }
 
     const cleanEmail = email.trim();
     if (!cleanEmail) {
-      setErrorMsg('Lütfen e-posta adresinizi girin.');
+      setErrorMsg(t('authErrEmailRequired'));
       return;
     }
 
@@ -104,22 +110,22 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         const redirectTo = `${window.location.origin}${window.location.pathname}`;
         const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
         if (error) {
-          setErrorMsg(mapAuthErrorTR(error.message));
+          setErrorMsg(mapAuthError(error.message, t));
         } else {
-          setInfoMsg('Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.');
+          setInfoMsg(t('authErrResetSent'));
           setMode('login');
         }
         return;
       }
 
       if (password.length < 6) {
-        setErrorMsg('Şifre en az 6 karakter olmalıdır.');
+        setErrorMsg(t('authErrPasswordMin'));
         return;
       }
 
       if (mode === 'signup') {
         if (password !== passwordConfirm) {
-          setErrorMsg('Şifreler birbiriyle eşleşmiyor.');
+          setErrorMsg(t('authErrPasswordMismatch'));
           return;
         }
         const redirectTo = `${window.location.origin}${window.location.pathname}`;
@@ -132,15 +138,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           },
         });
         if (error) {
-          setErrorMsg(mapAuthErrorTR(error.message));
+          setErrorMsg(mapAuthError(error.message, t));
           return;
         }
         if (data.session) {
           onAuthSuccess();
         } else {
-          setInfoMsg(
-            'Hesabınız oluşturuldu! E-posta kutunuza gönderilen doğrulama bağlantısına tıkladıktan sonra giriş yapabilirsiniz.'
-          );
+          setInfoMsg(t('authErrSignupConfirm'));
           setMode('login');
         }
         return;
@@ -152,12 +156,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         password,
       });
       if (error) {
-        setErrorMsg(mapAuthErrorTR(error.message));
+        setErrorMsg(mapAuthError(error.message, t));
         return;
       }
       onAuthSuccess();
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Bağlantı hatası oluştu.');
+      setErrorMsg(err instanceof Error ? err.message : t('authErrGeneric'));
     } finally {
       setBusy(false);
     }
@@ -172,8 +176,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       </div>
 
       {/* Whisper-quiet Top Right Controls */}
-      <header className="w-full px-4 sm:px-6 h-14 flex items-center justify-end">
-        <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+      <header className="w-full px-4 sm:px-6 h-14 flex items-center justify-end gap-2">
+        <LanguageSwitcher compact />
+        <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-elevated)]">
           {getSupabaseConfig().source !== 'env' && (
             <button
               type="button"
@@ -183,18 +188,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   ? 'bg-[var(--accent)] text-white'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
               }`}
-              title="Supabase Sunucu Bağlantısı"
+              title={t('authServerTitle')}
             >
               <Settings2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sunucu</span>
+              <span className="hidden sm:inline">{t('authServerBtn')}</span>
             </button>
           )}
           <button
             type="button"
             onClick={onToggleDarkMode}
             className="h-9 w-9 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
-            title={darkMode ? 'Aydınlık Tema' : 'Karanlık Tema'}
-            aria-label={darkMode ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
+            title={darkMode ? t('themeLight') : t('themeDark')}
+            aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -206,10 +211,16 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         <div className="max-w-[430px] w-full space-y-8">
           <div className="flex flex-col items-center text-center group">
             <div className="p-4 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <KuficLogo variant="interactive" size={112} label="Kelimat Kûfî Amblem" />
+              <KuficLogo variant="interactive" size={112} label={t('brandLogoLabel')} />
             </div>
-            <h1 className="mt-5 font-display text-xl sm:text-2xl font-bold tracking-[0.2em] pl-[0.2em] text-[var(--text-primary)]">
-              KELİMAT
+            <h1
+              className={`mt-5 font-bold text-[var(--text-primary)] ${
+                lang === 'ar'
+                  ? 'font-arabic text-3xl sm:text-4xl'
+                  : 'font-display text-xl sm:text-2xl tracking-[0.2em] ps-[0.2em]'
+              }`}
+            >
+              {t('brandWordmark')}
             </h1>
             <div className="mt-2.5 w-10 h-[2px] bg-[var(--signal-red)]" />
           </div>
@@ -223,18 +234,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div>
                   <div className="font-mono-swiss text-[11px] uppercase tracking-wider text-[var(--signal-red)] font-semibold flex items-center gap-2">
                     <KeyRound className="w-3.5 h-3.5" />
-                    Supabase Bağlantı Kurulumu
+                    {t('authConfigTag')}
                   </div>
                   <h2 className="mt-1.5 font-display text-xl font-bold text-[var(--text-primary)]">
-                    Hesap veritabanını bağla
+                    {t('authConfigHeading')}
                   </h2>
                   <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Ücretsiz <a href="https://supabase.com" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-text)] hover:underline font-medium">Supabase</a> projenizdeki <strong>Project Settings → API</strong> sayfasından <strong>Project URL</strong> ve <strong>anon / publishable</strong> anahtarını girin. (Kalıcı yayın için aynı iki değeri GitHub Repo Secrets’a <code className="font-mono-swiss">VITE_SUPABASE_URL</code> ve <code className="font-mono-swiss">VITE_SUPABASE_ANON_KEY</code> olarak ekleyin.)
+                    {t('authConfigDesc')}
                   </p>
                 </div>
 
                 {errorMsg && (
-                  <div className="p-3 border-l-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
+                  <div className="p-3 border-s-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
                     {errorMsg}
                   </div>
                 )}
@@ -246,6 +257,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     </label>
                     <input
                       type="url"
+                      dir="ltr"
                       required
                       value={sbUrl}
                       onChange={(e) => setSbUrl(e.target.value)}
@@ -259,10 +271,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     </label>
                     <input
                       type="text"
+                      dir="ltr"
                       required
                       value={sbAnonKey}
                       onChange={(e) => setSbAnonKey(e.target.value)}
-                      placeholder="eyJhbGciOi... veya sb_publishable_..."
+                      placeholder="eyJhbGciOi... / sb_publishable_..."
                       className="w-full px-3 py-2.5 text-xs font-mono-swiss bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
@@ -275,14 +288,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       onClick={() => setShowConfigPanel(false)}
                       className="h-10 px-4 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                     >
-                      İptal
+                      {t('cancelShort')}
                     </button>
                   )}
                   <button
                     type="submit"
                     className="h-10 px-5 text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white transition-colors"
                   >
-                    Bağlantıyı Kaydet ve Devam Et
+                    {t('authSaveAndContinue')}
                   </button>
                 </div>
               </form>
@@ -304,7 +317,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     }`}
                   >
                     <LogIn className="w-4 h-4" />
-                    Giriş Yap
+                    {t('authTabLogin')}
                   </button>
                   <button
                     type="button"
@@ -313,14 +326,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       setErrorMsg('');
                       setInfoMsg('');
                     }}
-                    className={`py-3.5 text-sm font-medium border-l border-[var(--border-subtle)] border-b-2 transition-colors flex items-center justify-center gap-2 ${
+                    className={`py-3.5 text-sm font-medium border-s border-[var(--border-subtle)] border-b-2 transition-colors flex items-center justify-center gap-2 ${
                       mode === 'signup'
                         ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold bg-[var(--bg-elevated)]'
                         : 'border-b-transparent text-[var(--text-secondary)] bg-[var(--bg-app)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <UserPlus className="w-4 h-4" />
-                    Hesap Oluştur
+                    {t('authTabSignup')}
                   </button>
                 </div>
 
@@ -328,22 +341,22 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   {mode === 'reset' && (
                     <div className="pb-1">
                       <h2 className="font-display text-lg font-bold text-[var(--text-primary)]">
-                        Şifre sıfırlama
+                        {t('authForgotPassword')}
                       </h2>
                       <p className="text-xs text-[var(--text-secondary)] mt-1">
-                        Kayıtlı e-posta adresinizi yazın, yenileme bağlantısı gönderelim.
+                        {t('authResetBanner')}
                       </p>
                     </div>
                   )}
 
                   {errorMsg && (
-                    <div className="p-3 border-l-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
+                    <div className="p-3 border-s-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
                       {errorMsg}
                     </div>
                   )}
 
                   {infoMsg && (
-                    <div className="p-3 border-l-[3px] border-[var(--accent)] bg-[var(--accent-soft)] text-xs text-[var(--text-primary)]">
+                    <div className="p-3 border-s-[3px] border-[var(--accent)] bg-[var(--accent-soft)] text-xs text-[var(--text-primary)]">
                       {infoMsg}
                     </div>
                   )}
@@ -351,13 +364,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   {mode === 'signup' && (
                     <div>
                       <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                        Ad Soyad (isteğe bağlı)
+                        {t('authFullName')}
                       </label>
                       <input
                         type="text"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Örn. Ömer Faruk"
+                        placeholder={t('authFullNamePlaceholder')}
                         autoComplete="name"
                         className="w-full px-3.5 h-11 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                       />
@@ -366,14 +379,15 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                      E-posta adresi
+                      {t('authEmail')}
                     </label>
                     <input
                       type="email"
+                      dir="ltr"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="ornek@eposta.com"
+                      placeholder={t('authEmailPlaceholder')}
                       autoComplete="email"
                       className="w-full px-3.5 h-11 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                     />
@@ -382,7 +396,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   {mode !== 'reset' && (
                     <div>
                       <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                        Şifre
+                        {t('authPassword')}
                       </label>
                       <div className="relative">
                         <input
@@ -391,15 +405,15 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           minLength={6}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder="En az 6 karakter"
+                          placeholder={t('authPasswordPlaceholder')}
                           autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                          className="w-full pl-3.5 pr-10 h-11 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
+                          className="w-full ps-3.5 pe-10 h-11 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          aria-label={showPassword ? t('authHidePassword') : t('authShowPassword')}
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -415,7 +429,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                             }}
                             className="text-xs text-[var(--accent-text)] hover:underline"
                           >
-                            Şifremi unuttum
+                            {t('authForgotPassword')}
                           </button>
                         </div>
                       )}
@@ -425,7 +439,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   {mode === 'signup' && (
                     <div>
                       <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                        Şifre (tekrar)
+                        {t('authPasswordConfirm')}
                       </label>
                       <input
                         type={showPassword ? 'text' : 'password'}
@@ -433,7 +447,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         minLength={6}
                         value={passwordConfirm}
                         onChange={(e) => setPasswordConfirm(e.target.value)}
-                        placeholder="Şifrenizi tekrar girin"
+                        placeholder={t('authPasswordConfirmPlaceholder')}
                         autoComplete="new-password"
                         className="w-full px-3.5 h-11 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
                       />
@@ -448,10 +462,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     >
                       {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                       {mode === 'login'
-                        ? 'Giriş Yap'
+                        ? t('authSubmitLogin')
                         : mode === 'signup'
-                        ? 'Hesap Oluştur'
-                        : 'Sıfırlama Bağlantısı Gönder'}
+                        ? t('authSubmitSignup')
+                        : t('authSubmitReset')}
                     </button>
 
                     {mode === 'reset' && (
@@ -460,7 +474,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         onClick={() => setMode('login')}
                         className="w-full h-10 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                       >
-                        Giriş ekranına dön
+                        {t('authBackToLogin')}
                       </button>
                     )}
                   </div>

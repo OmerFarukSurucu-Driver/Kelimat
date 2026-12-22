@@ -580,6 +580,7 @@ export function buildUnifiedLexiconPrompt(params: {
   allowedTypeTags: readonly string[];
   allowWebSearch: boolean;
   reanalyze?: boolean;
+  uiLang?: 'tr' | 'en' | 'ar';
 }): string {
   const {
     word,
@@ -591,7 +592,15 @@ export function buildUnifiedLexiconPrompt(params: {
     allowedTypeTags,
     allowWebSearch,
     reanalyze = false,
+    uiLang = 'tr',
   } = params;
+
+  const outputLangDirective =
+    uiLang === 'en'
+      ? '\n4. OUTPUT LANGUAGE (ENGLISH):\n   - Write "meaning", "nuance", "prepositionUsages[].meaning", and "contexts[].note" in concise, natural ENGLISH (Hans Wehr dictionary precision).\n   - Keep ALL Arabic fields ("canonicalWord", "vocalizedWord", "morphology", "synonyms", "antonyms", "contexts[].sentence") in vocalized Modern Standard Arabic, and keep "typeTags" strictly from the allowed canonical list above.'
+      : uiLang === 'ar'
+      ? '\n4. لغة الشرح (العربية الفصحى):\n   - اكتب الحقول "meaning" (تعريف معجمي موجز ودقيق بالفصحى)، و"nuance"، و"prepositionUsages[].meaning"، و"contexts[].note" باللغة العربية الفصحى الواضحة والمختصرة.\n   - أبقِ قيم "typeTags" حرفياً من القائمة المسموح بها أعلاه دون ترجمتها.'
+      : '';
 
   const { kind } = classification;
   const preferredList =
@@ -711,7 +720,7 @@ ${canonicalRule}
    - Yalnızca şu listeden KESİN uyanları seç: ${allowedTypeTags.join(', ')}
    - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü seç.
    - Uymuyorsa [] boş bırak; "domainTags" daima [] olsun.
-${contextRule}
+${contextRule}${outputLangDirective}
 
 YALNIZCA geçerli JSON döndür:
 {
