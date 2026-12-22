@@ -1441,16 +1441,16 @@ async function callGeminiEnrich(params: {
       rawUrl && verifiedAllUrls.has(rawUrl) && isDeepArticleUrl(rawUrl)
         ? rawUrl
         : verifiedGroundingUrls[idx] || '';
-    let src = String(c.source || '').trim();
-    const looksLikeBookOrAi = /(YZ|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
+    let src = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
+    const looksLikeBookOrAi = /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
       src
     );
     if (!verifiedUrl && (!src || !looksLikeBookOrAi)) {
-      src = entryKind === 'dua' ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
+      src = entryKind === 'dua' ? 'Fusha Diyalog' : 'Fusha Kullanım';
     }
     return {
       sentence: String(c.sentence).trim(),
-      source: src || 'Fusha Kullanım (YZ)',
+      source: src || 'Fusha Kullanım',
       category: DOMAIN_TAGS.includes(c.category) ? c.category : inferDomainFromArabicText(c.sentence),
       date: String(c.date || formatDateTR()).trim(),
       url: verifiedUrl,
@@ -1892,7 +1892,7 @@ export function kelimatApiPlugin(): Plugin {
                   JSON.stringify({
                     mode: 'press-live-fallback',
                     quota: quotaBefore,
-                    warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik YZ kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Ek maliyet oluşmaması için YZ çağrısı durduruldu; ücretsiz yerel mazi/kök analizi ve canlı basın gövdesi kullanıldı.`,
+                    warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Ücretsiz yerel mazi/kök tahlili ve canlı basın gövdesi kullanıldı.`,
                     data: {
                       canonicalWord: localMorph.canonicalWord,
                       vocalizedWord: localMorph.canonicalWord,
@@ -1974,7 +1974,7 @@ export function kelimatApiPlugin(): Plugin {
                     aiResult.contexts.length === 0
                       ? 'Bu ifade için doğrulanmış bağlam cümlesi üretilemedi.'
                       : contextStyle === 'dua'
-                      ? 'Dua/nezaket ifadesi için doğal Fusha diyalog örnekleri (YZ) oluşturuldu.'
+                      ? 'Dua/nezaket ifadesi için doğal Fusha diyalog örnekleri oluşturuldu.'
                       : undefined,
                   data: aiResult,
                 };

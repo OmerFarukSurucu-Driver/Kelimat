@@ -171,15 +171,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         <div className="w-[16%] bg-[var(--signal-red)]" />
       </div>
 
-      {/* Minimal Top Masthead */}
-      <header className="max-w-5xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-2.5 group">
-          <KuficLogo variant="interactive" size={32} className="shrink-0" />
-          <span className="font-display font-bold tracking-[-0.03em] text-xl text-[var(--text-primary)]">
-            KELİMAT
-          </span>
-        </div>
-
+      {/* Whisper-quiet Top Right Controls */}
+      <header className="w-full px-4 sm:px-6 h-14 flex items-center justify-end">
         <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           {getSupabaseConfig().source !== 'env' && (
             <button
@@ -208,42 +201,20 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </div>
       </header>
 
-      {/* Main Split Editorial Auth Stage */}
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-10">
-        <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-          {/* Left Editorial Typographic Column */}
-          <div className="lg:col-span-5 space-y-6 pt-2">
-            <div>
-              <div className="inline-flex p-4 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] group">
-                <KuficLogo variant="interactive" size={104} label="Kelimat Kûfî Amblem" />
-              </div>
-              <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-[-0.03em] leading-tight text-[var(--text-primary)]">
-                Kişisel Arapça sözlük ve aralıklı tekrar defterin.
-              </h1>
-              <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
-                Kelimelerini, mazi-kök-harf-i cer notlarını, canlı basın bağlamlarını ve tekrar
-                geçmişini kendi hesabında güvenle sakla; telefon ve bilgisayardan kesintisiz çalış.
-              </p>
+      {/* Main Centered Gallery Auth Stage — Pure Quiet Authority */}
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pb-14 pt-2">
+        <div className="max-w-[430px] w-full space-y-8">
+          <div className="flex flex-col items-center text-center group">
+            <div className="p-4 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+              <KuficLogo variant="interactive" size={112} label="Kelimat Kûfî Amblem" />
             </div>
-
-            <div className="border-t border-[var(--border-subtle)] pt-5 space-y-2.5 text-xs text-[var(--text-secondary)]">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2 h-2 bg-[var(--accent)] shrink-0" />
-                <span>Her kullanıcıya özel bulut defteri (Row Level Security)</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <span className="w-2 h-2 bg-[var(--accent)] shrink-0" />
-                <span>Canlı Arap basını örnekleri ve isteğe bağlı ücretsiz Gemini YZ</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <span className="w-2 h-2 bg-[var(--signal-red)] shrink-0" />
-                <span>Anki SM-2 aralıklı tekrar ve takvim yoğunluk takibi</span>
-              </div>
-            </div>
+            <h1 className="mt-5 font-display text-xl sm:text-2xl font-bold tracking-[0.2em] pl-[0.2em] text-[var(--text-primary)]">
+              KELİMAT
+            </h1>
+            <div className="mt-2.5 w-10 h-[2px] bg-[var(--signal-red)]" />
           </div>
 
-          {/* Right Elevated Gallery Auth Plate */}
-          <div className="lg:col-span-7">
+          <div>
             {showConfigPanel ? (
               <form
                 onSubmit={handleSaveSupabaseConfig}
@@ -410,24 +381,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
                   {mode !== 'reset' && (
                     <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-medium text-[var(--text-secondary)]">
-                          Şifre
-                        </label>
-                        {mode === 'login' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMode('reset');
-                              setErrorMsg('');
-                              setInfoMsg('');
-                            }}
-                            className="text-xs text-[var(--accent-text)] hover:underline"
-                          >
-                            Şifremi unuttum
-                          </button>
-                        )}
-                      </div>
+                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                        Şifre
+                      </label>
                       <div className="relative">
                         <input
                           type={showPassword ? 'text' : 'password'}
@@ -448,6 +404,21 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
+                      {mode === 'login' && (
+                        <div className="mt-1.5 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMode('reset');
+                              setErrorMsg('');
+                              setInfoMsg('');
+                            }}
+                            className="text-xs text-[var(--accent-text)] hover:underline"
+                          >
+                            Şifremi unuttum
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

@@ -610,7 +610,7 @@ async function directMobileGeminiEnrich(params: {
     return {
       mode: 'press-live-fallback',
       quota: quotaBefore,
-      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik YZ kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Canlı basın örnekleri kullanıldı.`,
+      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Canlı basın örnekleri kullanıldı.`,
       data: { contexts: preFetchedPress },
     };
   }
@@ -672,7 +672,7 @@ async function directMobileGeminiEnrich(params: {
       if (!attempt.ok && useSearch && (attempt.status === 429 || attempt.status === 400 || attempt.status === 403)) {
         usedSearchGrounding = false;
         const noSearchGenConfig = { ...mobileGenConfig, responseMimeType: 'application/json' };
-        const noSearchPrompt = `${prompt}\n\nÖNEMLİ EK KURAL: Şu an canlı web araması kapalıdır. ASLA uydurma haber linki veya gazete ana sayfası URL'si yazma! Tüm örneklerde "url": "" bırak; edebi/kitap/Fusha örnekler üretip "source" alanına "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı" veya "Fusha Kullanım (YZ)" yaz.`;
+        const noSearchPrompt = `${prompt}\n\nÖNEMLİ EK KURAL: Şu an canlı web araması kapalıdır. ASLA uydurma haber linki veya gazete ana sayfası URL'si yazma! Tüm örneklerde "url": "" bırak; edebi/kitap/Fusha örnekler üretip "source" alanına "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı" veya "Fusha Kullanım" yaz.`;
         attempt = await fetch(reqInfo.url, {
           method: 'POST',
           headers: reqInfo.headers,
@@ -725,7 +725,7 @@ async function directMobileGeminiEnrich(params: {
     .map((p: { text?: string }) => p.text || '')
     .join('\n');
   const parsed = extractJsonBlock(rawText);
-  if (!parsed) throw new Error('YZ yanıtı çözümlenemedi.');
+  if (!parsed) throw new Error('Tahlil yanıtı çözümlenemedi.');
 
   let canonicalWord = String(parsed.canonicalWord || '').trim() || params.word;
   // NEVER allow Gemini to collapse a multi-word Mesel / Kalıp / Tabir / Dua down to a single bare verb!
@@ -775,16 +775,16 @@ async function directMobileGeminiEnrich(params: {
     const verifiedUrl = verifiedUrlSet.has(candidateUrl)
       ? candidateUrl
       : groundingUrls[idx] || '';
-    let sourceLabel = String(c.source || '').trim();
-    const looksLikeBookOrAi = /(YZ|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
+    let sourceLabel = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
+    const looksLikeBookOrAi = /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
       sourceLabel
     );
     if (!verifiedUrl && (!sourceLabel || !looksLikeBookOrAi)) {
-      sourceLabel = isDua ? 'Fusha Diyalog (YZ)' : 'Fusha Kullanım (YZ)';
+      sourceLabel = isDua ? 'Fusha Diyalog' : 'Fusha Kullanım';
     }
     return {
       sentence: String(c.sentence).trim(),
-      source: sourceLabel || 'Fusha Kullanım (YZ)',
+      source: sourceLabel || 'Fusha Kullanım',
       category: validDomainSet.has(c.category) ? c.category : '',
       date: String(c.date || '').trim(),
       url: verifiedUrl,
@@ -950,7 +950,7 @@ export async function enrichWordWithAI(params: {
       if (resp.status === 404 || resp.status === 405) {
         return directMobileGeminiEnrich(params);
       }
-      const err = await resp.json().catch(() => ({ error: 'YZ servisi yanıt vermedi.' }));
+      const err = await resp.json().catch(() => ({ error: 'Tahlil servisi yanıt vermedi.' }));
       throw new Error(err.error || `İstek başarısız (${resp.status})`);
     }
 

@@ -17,16 +17,13 @@ import {
 } from 'lucide-react';
 import { DEFAULT_PRESS_SOURCES } from '../constants/kelimat';
 import {
-  GEMINI_MODEL_OPTIONS,
   enrichWordWithAI,
   fetchAIQuota,
   getApiBaseUrl,
   getAutoEnrichPref,
   getSavedGeminiKey,
-  getSavedGeminiModel,
   saveApiBaseUrl,
   saveGeminiKey,
-  saveGeminiModel,
   setAutoEnrichPref,
   testGeminiConnection,
   type AIQuotaInfo,
@@ -79,7 +76,6 @@ export default function SettingsModal({
   // AI & Free Tier Settings
   const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
   const [showKey, setShowKey] = useState(false);
-  const [geminiModel, setGeminiModel] = useState(() => getSavedGeminiModel());
   const [apiBaseUrl, setApiBaseUrl] = useState(() => getApiBaseUrl());
   const [autoEnrich, setAutoEnrich] = useState(() => getAutoEnrichPref());
   const [quota, setQuota] = useState<AIQuotaInfo | null>(null);
@@ -110,31 +106,28 @@ export default function SettingsModal({
   const handleSaveAISettings = (e: React.FormEvent) => {
     e.preventDefault();
     saveGeminiKey(geminiKey);
-    saveGeminiModel(geminiModel);
     saveApiBaseUrl(apiBaseUrl);
     setAutoEnrichPref(autoEnrich);
     setTestResult(null);
     showToast(
       geminiKey.trim()
-        ? 'Gemini API anahtarı ve model tercihi kaydedildi.'
+        ? 'Gemini API anahtarı kaydedildi.'
         : 'API anahtarı temizlendi (Ücretsiz yerel + canlı basın modu).'
     );
   };
 
   const handleTestConnection = async () => {
     if (testing) return;
-    // Save key & model before testing so immediate usage works right away
     saveGeminiKey(geminiKey);
-    saveGeminiModel(geminiModel);
     saveApiBaseUrl(apiBaseUrl);
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await testGeminiConnection(geminiKey, geminiModel);
+      const res = await testGeminiConnection(geminiKey);
       if (res.ok) {
         setTestResult({
           ok: true,
-          text: `Bağlantı başarılı — ${res.model || geminiModel} aktif.`,
+          text: `Bağlantı başarılı — ${res.model || 'Gemini'} aktif.`,
         });
         showToast('Gemini API bağlantısı doğrulandı.');
       } else {
@@ -150,9 +143,7 @@ export default function SettingsModal({
 
   const handleBatchEnrich = async (limitCount: number) => {
     if (batchRunning || missingContextEntries.length === 0) return;
-    // Ensure latest key & model are saved
     saveGeminiKey(geminiKey);
-    saveGeminiModel(geminiModel);
 
     const targets = missingContextEntries.slice(0, limitCount);
     cancelBatchRef.current = false;
@@ -531,26 +522,6 @@ export default function SettingsModal({
                 {testResult.text}
               </div>
             )}
-
-            <div>
-              <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                GEMINI MODELİ (KOTA / 429 DURUMUNDA OTOMATİK YEDEĞE GEÇER)
-              </label>
-              <select
-                value={geminiModel}
-                onChange={(e) => {
-                  setGeminiModel(e.target.value);
-                  saveGeminiModel(e.target.value);
-                }}
-                className="w-full px-3 py-2 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                {GEMINI_MODEL_OPTIONS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">

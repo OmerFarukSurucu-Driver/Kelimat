@@ -19,8 +19,8 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    const fadeDelay = prefersReduced ? 650 : 2450;
-    const doneDelay = prefersReduced ? 950 : 2900;
+    const fadeDelay = prefersReduced ? 750 : 5150;
+    const doneDelay = prefersReduced ? 1100 : 5750;
 
     const t1 = window.setTimeout(() => setFading(true), fadeDelay);
     const t2 = window.setTimeout(() => onDone(), doneDelay);
@@ -65,8 +65,8 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
         <div className="p-7 sm:p-10 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
           <KuficLogo
             variant="intro"
-            size={196}
-            className="w-40 h-40 sm:w-52 sm:h-52"
+            size={220}
+            className="w-44 h-44 sm:w-56 sm:h-56"
             label="Kelimat Kûfî Açılış Logosu"
           />
         </div>

@@ -177,16 +177,17 @@
 }
 
 /* ============================================================================
-   SQUARE KUFIC "كلمات" — SIGNAL RED CALLIGRAPHIC SWEEP ANIMATION
-   Signal Red traverses Electric Blue Kufic strokes from ك -> ل -> م -> ا -> ت
+   SQUARE KUFIC "كلمات" — ZERO-BLEED ISOLATED STROKE-FOLLOWING OUTSIDE-IN FLOW
+   3 isolated concentric layers (Outer "كلمات" -> Inner Spiral -> Center Knot),
+   butt-cap exact paths (zero gap bleed) + per-layer blue fadeout (zero halo).
    ============================================================================ */
 
-@keyframes kufic-stroke-sweep {
+@keyframes kufic-ink-flow {
   0% {
     stroke-dashoffset: 102;
     opacity: 0;
   }
-  2% {
+  1.5% {
     opacity: 1;
   }
   100% {
@@ -195,21 +196,28 @@
   }
 }
 
-@keyframes kufic-dot-ignite {
+@keyframes kufic-fade-in {
   0% {
     opacity: 0;
-    transform: scale(0.35);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+  }
+}
+
+@keyframes kufic-fade-out {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }
 
 @keyframes intro-wordmark-rise {
   0% {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   100% {
     opacity: 1;
@@ -217,102 +225,155 @@
   }
 }
 
-/* Intro Splash continuous calligraphic sequence (~2.05s total traversal) */
-.kufic-logo-intro .kufic-sweep {
+/* Intro Splash — Ceremonial slow pace with crisp opening & closing logo holds */
+.kufic-logo-intro .kufic-flow {
   stroke-dasharray: 102;
   stroke-dashoffset: 102;
   opacity: 0;
 }
 
-.kufic-logo-intro .kufic-seg-kaf {
-  animation: kufic-stroke-sweep 680ms cubic-bezier(0.45, 0, 0.25, 1) 240ms forwards;
-}
-
-.kufic-logo-intro .kufic-seg-lam {
-  animation: kufic-stroke-sweep 300ms cubic-bezier(0.4, 0, 0.2, 1) 860ms forwards;
-}
-
-.kufic-logo-intro .kufic-seg-mim {
-  animation: kufic-stroke-sweep 280ms cubic-bezier(0.4, 0, 0.2, 1) 960ms forwards;
-}
-
-.kufic-logo-intro .kufic-seg-alif {
-  animation: kufic-stroke-sweep 520ms cubic-bezier(0.45, 0, 0.25, 1) 900ms forwards;
-}
-
-.kufic-logo-intro .kufic-seg-ta {
-  animation: kufic-stroke-sweep 520ms cubic-bezier(0.45, 0, 0.25, 1) 1380ms forwards;
-}
-
-.kufic-logo-intro .kufic-dot {
+.kufic-logo-intro .kufic-outer-lock,
+.kufic-logo-intro .kufic-inner-lock,
+.kufic-logo-intro .kufic-core-lock,
+.kufic-logo-intro .kufic-outer-dots-fade,
+.kufic-logo-intro .kufic-inner-dots-fade {
   opacity: 0;
-  transform-box: fill-box;
-  transform-origin: center;
 }
 
-.kufic-logo-intro .kufic-dot-1 {
-  animation: kufic-dot-ignite 180ms ease-out 1820ms forwards;
+/* Phase 1 (0.85s - 2.52s): Outer 4-way "كلمات" letter strokes */
+.kufic-logo-intro .kufic-outer-main {
+  animation: kufic-ink-flow 1250ms cubic-bezier(0.42, 0.02, 0.2, 1) 850ms forwards;
 }
 
-.kufic-logo-intro .kufic-dot-2 {
-  animation: kufic-dot-ignite 180ms ease-out 1910ms forwards;
+.kufic-logo-intro .kufic-outer-branch {
+  animation: kufic-ink-flow 580ms cubic-bezier(0.4, 0, 0.2, 1) 1420ms forwards;
 }
 
-/* Interactive Header Logo: Electric Blue at rest -> Signal Red sweeps across on hover! */
-.kufic-logo-interactive .kufic-sweep {
+.kufic-logo-intro .kufic-outer-ta {
+  animation: kufic-ink-flow 620ms cubic-bezier(0.42, 0.02, 0.2, 1) 1860ms forwards;
+}
+
+.kufic-logo-intro .kufic-outer-dots-fade {
+  animation: kufic-fade-in 260ms ease-out 2280ms forwards;
+}
+
+.kufic-logo-intro .kufic-outer-lock {
+  animation: kufic-fade-in 80ms linear 2470ms forwards;
+}
+
+.kufic-logo-intro .kufic-blue-outer {
+  animation: kufic-fade-out 100ms linear 2550ms forwards;
+}
+
+/* Phase 2 (2.48s - 3.62s): Inner 4-way nested Kufic spiral corridors */
+.kufic-logo-intro .kufic-inner-main {
+  animation: kufic-ink-flow 980ms cubic-bezier(0.42, 0.02, 0.2, 1) 2480ms forwards;
+}
+
+.kufic-logo-intro .kufic-inner-branch {
+  animation: kufic-ink-flow 660ms cubic-bezier(0.4, 0, 0.2, 1) 2920ms forwards;
+}
+
+.kufic-logo-intro .kufic-inner-dots-fade {
+  animation: kufic-fade-in 240ms ease-out 3420ms forwards;
+}
+
+.kufic-logo-intro .kufic-inner-lock {
+  animation: kufic-fade-in 80ms linear 3580ms forwards;
+}
+
+.kufic-logo-intro .kufic-blue-inner {
+  animation: kufic-fade-out 100ms linear 3660ms forwards;
+}
+
+/* Phase 3 (3.58s - 4.16s): Central 4-bar woven knot locks into the core */
+.kufic-logo-intro .kufic-core-knot {
+  animation: kufic-ink-flow 560ms cubic-bezier(0.35, 0, 0.2, 1) 3580ms forwards;
+}
+
+.kufic-logo-intro .kufic-core-lock {
+  animation: kufic-fade-in 80ms linear 4130ms forwards;
+}
+
+.kufic-logo-intro .kufic-blue-core {
+  animation: kufic-fade-out 100ms linear 4200ms forwards;
+}
+
+/* Interactive Header / Login Logo: flows outside-in along isolated strokes on hover */
+.kufic-logo-interactive .kufic-flow {
   stroke-dasharray: 102;
   stroke-dashoffset: 102;
-  transition: stroke-dashoffset 400ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: stroke-dashoffset 440ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.kufic-logo-interactive .kufic-seg-kaf {
+.kufic-logo-interactive .kufic-outer-lock,
+.kufic-logo-interactive .kufic-inner-lock,
+.kufic-logo-interactive .kufic-core-lock {
+  opacity: 0;
+  transition: opacity 80ms linear 0ms;
+}
+
+.kufic-logo-interactive .kufic-blue-outer,
+.kufic-logo-interactive .kufic-blue-inner {
+  opacity: 1;
+  transition: opacity 100ms linear 0ms;
+}
+
+.kufic-logo-interactive .kufic-outer-main {
   transition-delay: 0ms;
+  transition-duration: 460ms;
 }
 
-.kufic-logo-interactive .kufic-seg-lam {
-  transition-delay: 140ms;
-  transition-duration: 240ms;
-}
-
-.kufic-logo-interactive .kufic-seg-mim {
-  transition-delay: 190ms;
-  transition-duration: 220ms;
-}
-
-.kufic-logo-interactive .kufic-seg-alif {
+.kufic-logo-interactive .kufic-outer-branch {
   transition-delay: 160ms;
-  transition-duration: 360ms;
+  transition-duration: 300ms;
 }
 
-.kufic-logo-interactive .kufic-seg-ta {
-  transition-delay: 320ms;
+.kufic-logo-interactive .kufic-outer-ta {
+  transition-delay: 260ms;
   transition-duration: 340ms;
 }
 
-.kufic-logo-interactive .kufic-dot {
-  opacity: 0;
-  transition: opacity 160ms ease-out;
+.kufic-logo-interactive .kufic-inner-main {
+  transition-delay: 440ms;
+  transition-duration: 420ms;
 }
 
-.kufic-logo-interactive .kufic-dot-1 {
-  transition-delay: 520ms;
-}
-
-.kufic-logo-interactive .kufic-dot-2 {
+.kufic-logo-interactive .kufic-inner-branch {
   transition-delay: 580ms;
+  transition-duration: 320ms;
 }
 
-.group:hover .kufic-logo-interactive .kufic-sweep,
-.kufic-logo-interactive:hover .kufic-sweep {
+.group:hover .kufic-logo-interactive .kufic-flow,
+.kufic-logo-interactive:hover .kufic-flow {
   stroke-dashoffset: 0;
 }
 
-.group:hover .kufic-logo-interactive .kufic-dot,
-.kufic-logo-interactive:hover .kufic-dot {
+.group:hover .kufic-logo-interactive .kufic-outer-lock,
+.kufic-logo-interactive:hover .kufic-outer-lock {
   opacity: 1;
+  transition-delay: 580ms;
+}
+
+.group:hover .kufic-logo-interactive .kufic-inner-lock,
+.kufic-logo-interactive:hover .kufic-inner-lock {
+  opacity: 1;
+  transition-delay: 880ms;
+}
+
+.group:hover .kufic-logo-interactive .kufic-blue-outer,
+.kufic-logo-interactive:hover .kufic-blue-outer {
+  opacity: 0;
+  transition-delay: 640ms;
+}
+
+.group:hover .kufic-logo-interactive .kufic-blue-inner,
+.kufic-logo-interactive:hover .kufic-blue-inner {
+  opacity: 0;
+  transition-delay: 940ms;
 }
 
 .intro-wordmark-animate {
   opacity: 0;
-  animation: intro-wordmark-rise 420ms ease-out 1720ms forwards;
+  animation: intro-wordmark-rise 520ms ease-out 3820ms forwards;
 }

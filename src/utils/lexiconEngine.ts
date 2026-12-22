@@ -667,7 +667,7 @@ export function buildUnifiedLexiconPrompt(params: {
   if (kind === 'dua') {
     contextRule = `3. BAĞLAM ÖRNEKLERİ (DUA / NEZAKET):
    - Haber/gazete arama! Günlük Fusha konuşmada bu ifadenin geçtiği durum + karşı cevabı içeren 2 adet KISA (1-2 cümle, max ~25 kelime) harekeli Fusha DİYALOG örneği yaz.
-   - "source": "Fusha Diyalog (YZ)", "url": "", "note": Hangi durumda söylendiği ve cevabın Türkçe anlamı.`;
+   - "source": "Fusha Diyalog", "url": "", "note": Hangi durumda söylendiği ve cevabın Türkçe anlamı.`;
   } else if (preFetchedContexts.length >= 2) {
     contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCELİK: CANLI BASIN):
    - Yukarıda canlı Arap basınından çekilen GERÇEK haber cümlelerini ve gerçek URL'lerini AYNEN koru! Her biri için "note" alanına kısa Türkçe kullanım notu yaz.`;
@@ -678,7 +678,7 @@ export function buildUnifiedLexiconPrompt(params: {
         ? 'Önce Google Arama ile BU MESELİN TAMAMININ (sadece içindeki bir fiilin değil!) güncel Arap basınında veya köşe yazılarında geçtiği gerçek bir cümle ara. '
         : ''
     }Güncel medyada meselin TAMAMI geçmiyorsa, Arapça edebiyat kitapları, hikâye/hitabet metinleri veya köşe yazısı üslubunda MESELİN TAMAMINI içeren 2 adet KISA (1-2 cümle, max ~30 kelime — uzun paragraf YASAK) örnek yaz.
-   - Kitap/üretim örneklerinde "source": "Edebiyat Kitabı", "Hikâye / Hitabet" veya "Fusha Kullanım (YZ)", "url": "" olsun. ASLA uydurma URL veya gazete ana sayfası yazma!`;
+   - Kitap/üretim örneklerinde "source": "Edebiyat Kitabı", "Hikâye / Hitabet" veya "Fusha Kullanım", "url": "" olsun. ASLA uydurma URL veya gazete ana sayfası yazma!`;
   } else if (kind === 'kalip' || kind === 'tabir') {
     contextRule = `3. BAĞLAM ÖRNEKLERİ (${kind === 'kalip' ? 'KALIP' : 'TABİR'} — ÖNCE CANLI MEDYA, YOKSA KİTAP/FUSHA):
    - ${preFetchedContexts.length > 0 ? 'Yukarıdaki gerçek medya örneğini AYNEN koru. ' : ''}${
@@ -686,7 +686,7 @@ export function buildUnifiedLexiconPrompt(params: {
         ? 'Önce Google Arama ile BU İFADENİN TAMAMININ (ASLA sadece içindeki fiilin tek başına geçtiği ilgisiz haberler değil!) güncel Arapça gazete/dergi makalelerinde geçtiği 2-3 gerçek, KISA tam cümle bul. '
         : ''
     }Medyada ifadenin TAMAMI bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından ifadenin TAMAMINI içeren KISA (1-2 cümle, max ~30 kelime) bağlam örnekleriyle 2 örneğe tamamla.
-   - Doğrulanmış web makale linki yoksa "url": "" bırak ve "source" alanına kitap türünü ("Edebiyat Kitabı", "İktisat Kitabı", "Hukuk Kitabı", "Hikâye / Hitabet") veya "Fusha Kullanım (YZ)" yaz.`;
+   - Doğrulanmış web makale linki yoksa "url": "" bırak ve "source" alanına kitap türünü ("Edebiyat Kitabı", "İktisat Kitabı", "Hukuk Kitabı", "Hikâye / Hitabet") veya "Fusha Kullanım" yaz.`;
   } else {
     contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCE CANLI MEDYA, YOKSA KİTAP/FUSHA):
    - ${preFetchedContexts.length > 0 ? 'Yukarıdaki gerçek gazete cümlesini AYNEN koru. ' : ''}${
@@ -694,7 +694,7 @@ export function buildUnifiedLexiconPrompt(params: {
         ? 'Önce Google Arama ile hedef kelimenin (ve sabit harf-i ceri varsa onunla birlikte) güncel Arapça gazete/dergi makale gövdelerinde bizzat geçtiği 2-3 gerçek, KISA tam cümle bul. '
         : ''
     }Güncel medyada yeterli örnek bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max ~30 kelime) bağlam ekle.
-   - Doğrulanmış makale linki yoksa ASLA uydurma URL veya gazete ana sayfası yazma ("url": "" bırak, "source" olarak kitap türü veya "Fusha Kullanım (YZ)" yaz).`;
+   - Doğrulanmış makale linki yoksa ASLA uydurma URL veya gazete ana sayfası yazma ("url": "" bırak, "source" olarak kitap türü veya "Fusha Kullanım" yaz).`;
   }
 
   return `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını araştırmacısısın.

@@ -21,6 +21,7 @@ import {
   stripHarakat,
 } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
+import { getSRSStatusLabelTR } from '../utils/srs';
 import ArticleReaderModal from './ArticleReaderModal';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
@@ -182,9 +183,9 @@ export default function DetailIndexCardModal({
         );
       }
     } catch (err: unknown) {
-      setAiInfo(err instanceof Error ? err.message : 'YZ / Basın taraması başarısız oldu.');
+      setAiInfo(err instanceof Error ? err.message : 'Tahlil / Basın taraması başarısız oldu.');
       setAiIsWarning(true);
-      showToast('Basın/YZ taraması başarısız oldu.');
+      showToast('Tahlil ve basın taraması başarısız oldu.');
     } finally {
       setAiBusy(false);
     }
@@ -267,7 +268,7 @@ export default function DetailIndexCardModal({
             <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-muted)]">
               <span>{entry.dateKey}</span>
               <span>/</span>
-              <span>SRS: {(entry.srs?.status || 'new').toUpperCase()}</span>
+              <span>SRS: {getSRSStatusLabelTR(entry.srs?.status)}</span>
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -283,7 +284,7 @@ export default function DetailIndexCardModal({
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span className="hidden sm:inline">YZ ile Analiz Et</span>
+                <span className="hidden sm:inline">Tahlil Et</span>
               </button>
               <button
                 type="button"
@@ -683,11 +684,11 @@ export default function DetailIndexCardModal({
                             </span>
                           )}
                           <span className="font-semibold text-[var(--text-primary)]">
-                            {ctx.source}
+                            {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
                           </span>
-                          {ctx.source.includes('(YZ)') ? (
+                          {ctx.source.includes('(YZ)') || /^Fusha\s/i.test(ctx.source) ? (
                             <span className="px-1.5 py-0.5 border border-[var(--accent)] text-[var(--accent-text)] uppercase text-[10px] font-semibold">
-                              FUSHA YZ
+                              FUSHA
                             </span>
                           ) : !ctx.url &&
                             /(Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser)/i.test(

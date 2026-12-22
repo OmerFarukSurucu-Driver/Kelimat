@@ -1,7 +1,7 @@
 import type { PressSource, WordEntry } from '../types/kelimat';
 import { getTodayDateKey, stripHarakat } from '../utils/arabic';
 import { normalizeTypeTags } from '../utils/normalizeEntry';
-import { createInitialSRS } from '../utils/srs';
+import { normalizeSRS } from '../utils/srs';
 import { getSupabaseClient } from './supabaseClient';
 
 const MEDIA_BUCKET = 'kelimat-media';
@@ -82,7 +82,6 @@ function rowToWordEntry(
     ? row.morphology
     : {}) as Record<string, unknown>;
   const rawSrs = (row.srs && typeof row.srs === 'object' ? row.srs : {}) as Record<string, unknown>;
-  const baseSRS = createInitialSRS();
 
   const resolvedAudioUrl = row.audio_path ? signedUrlMap.get(row.audio_path) : undefined;
   const resolvedImageUrl = row.image_path
@@ -114,18 +113,7 @@ function rowToWordEntry(
     imageUrl: resolvedImageUrl,
     imagePath: row.image_path || undefined,
     imageCredit: row.image_credit || undefined,
-    srs: {
-      status:
-        rawSrs.status === 'learning' || rawSrs.status === 'review' ? rawSrs.status : 'new',
-      nextReview:
-        typeof rawSrs.nextReview === 'number' && Number.isFinite(rawSrs.nextReview)
-          ? rawSrs.nextReview
-          : baseSRS.nextReview,
-      interval: typeof rawSrs.interval === 'number' ? rawSrs.interval : 0,
-      easeFactor: typeof rawSrs.easeFactor === 'number' ? rawSrs.easeFactor : 2.5,
-      reps: typeof rawSrs.reps === 'number' ? rawSrs.reps : 0,
-      lapses: typeof rawSrs.lapses === 'number' ? rawSrs.lapses : 0,
-    },
+    srs: normalizeSRS(rawSrs as Partial<WordEntry['srs']>),
   };
 }
 
@@ -150,7 +138,7 @@ function entryToRow(userId: string, entry: WordEntry): EntryRow {
     antonyms: Array.isArray(entry.antonyms) ? entry.antonyms : [],
     contexts: Array.isArray(entry.contexts) ? entry.contexts : [],
     youtube_clips: Array.isArray(entry.youtubeClips) ? entry.youtubeClips : [],
-    srs: entry.srs || createInitialSRS(),
+    srs: normalizeSRS(entry.srs),
     image_url: entry.imagePath ? null : entry.imageUrl || null,
     image_credit: entry.imageCredit || null,
     image_path: entry.imagePath || null,

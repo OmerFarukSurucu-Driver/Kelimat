@@ -44,7 +44,17 @@ import { getSupabaseClient } from './services/supabaseClient';
 import type { ActiveTab, DueStats, PressSource, WordEntry } from './types/kelimat';
 import { getMatchCore, getTodayDateKey, stripHarakat } from './utils/arabic';
 import { db } from './utils/db';
-import { createInitialSRS } from './utils/srs';
+import {
+  computeDueStats,
+  getLastBrowserNotifAt,
+  getReminderEnabled,
+  getReminderSnoozeUntil,
+  getSavedDailyNewLimit,
+  markBrowserNotifSent,
+  saveDailyNewLimit,
+  setReminderEnabled as persistReminderEnabled,
+  snoozeReminder,
+} from './utils/srs';
 
 // Code-split heavy views and modals for faster initial load
 const AnkiReviewView = lazy(() => import('./components/AnkiReviewView'));
@@ -106,6 +116,25 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Live Anki scheduler clock + gentle non-intrusive study invitation state
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [dailyNewLimit, setDailyNewLimit] = useState(() => getSavedDailyNewLimit());
+  const [reminderEnabled, setReminderEnabled] = useState(() => getReminderEnabled());
+  const [reminderSnoozedUntil, setReminderSnoozedUntil] = useState(() => getReminderSnoozeUntil());
+
+  useEffect(() => {
+    const refreshClock = () => setNowTick(Date.now());
+    const intervalId = window.setInterval(refreshClock, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshClock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Sync Native StatusBar theme with Light/Dark mode on Android/iOS
   useEffect(() => {
@@ -397,25 +426,92 @@ export default function App() {
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [filteredEntries]);
 
-  const dueStats = useMemo<DueStats>(() => {
-    const now = Date.now();
-    let newCount = 0;
-    let learningCount = 0;
-    let reviewCount = 0;
+  const dueStats = useMemo<DueStats>(
+    () => computeDueStats(entries, nowTick, dailyNewLimit),
+    [entries, nowTick, dailyNewLimit]
+  );
 
-    for (const e of entries) {
-      const srs = e.srs || createInitialSRS();
-      if (srs.status === 'new') newCount++;
-      else if (srs.status === 'learning' && srs.nextReview <= now) learningCount++;
-      else if (srs.status === 'review' && srs.nextReview <= now) reviewCount++;
+  // Subtle tab-title badge when scheduled reviews / learning steps are due
+  const dueScheduledCount = dueStats.reviewCount + dueStats.learningDueNow;
+  useEffect(() => {
+    if (!authUser) {
+      document.title = 'Kelimat — كلمات';
+      return;
     }
-    return {
-      newCount,
-      learningCount,
-      reviewCount,
-      totalDue: newCount + learningCount + reviewCount,
-    };
-  }, [entries]);
+    document.title =
+      dueScheduledCount > 0 ? `(${dueScheduledCount}) Kelimat — كلمات` : 'Kelimat — كلمات';
+  }, [authUser, dueScheduledCount]);
+
+  // Quiet optional browser notification (3-hour cooldown, never fires while already studying in Tekrar tab)
+  useEffect(() => {
+    if (!authUser || !reminderEnabled || activeTab === 'anki') return;
+    if (dueScheduledCount <= 0) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const COOLDOWN_MS = 3 * 60 * 60 * 1000;
+    const lastSent = getLastBrowserNotifAt();
+    if (nowTick - lastSent < COOLDOWN_MS) return;
+
+    try {
+      const notif = new Notification('Kelimat — Tekrar Vakti', {
+        body: `Tekrar süresi gelen ${dueScheduledCount} kelimen seni bekliyor.`,
+        icon: './icon-192.png',
+        silent: true,
+        tag: 'kelimat-srs-due',
+      });
+      notif.onclick = () => {
+        window.focus();
+        setActiveTab('anki');
+        notif.close();
+      };
+      markBrowserNotifSent(nowTick);
+    } catch {
+      // ignore Notification constructor restrictions on mobile WebViews
+    }
+  }, [authUser, reminderEnabled, activeTab, dueScheduledCount, nowTick]);
+
+  const handleChangeDailyNewLimit = useCallback((limit: number) => {
+    setDailyNewLimit(limit);
+    saveDailyNewLimit(limit);
+  }, []);
+
+  const handleToggleReminder = useCallback(async () => {
+    if (reminderEnabled) {
+      setReminderEnabled(false);
+      persistReminderEnabled(false);
+      showToast('Sessiz tekrar bildirimi kapatıldı.');
+      return;
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'denied') {
+        showToast('Tarayıcı bildirim izni engelli — tarayıcı ayarlarından izin verebilirsiniz.');
+        return;
+      }
+      const perm =
+        Notification.permission === 'granted'
+          ? 'granted'
+          : await Notification.requestPermission().catch(() => 'denied' as NotificationPermission);
+      if (perm !== 'granted') {
+        showToast('Bildirim izni verilmedi; yalnızca uygulama içi sakin davet gösterilecek.');
+        return;
+      }
+    }
+    setReminderEnabled(true);
+    persistReminderEnabled(true);
+    showToast('Vakti gelen kelimeler için sessiz bildirim açıldı.');
+  }, [reminderEnabled, showToast]);
+
+  const handleSnoozeInvitation = useCallback(() => {
+    snoozeReminder(4);
+    setReminderSnoozedUntil(Date.now() + 4 * 60 * 60 * 1000);
+  }, []);
+
+  const showGentleStudyInvite =
+    !loading &&
+    activeTab !== 'anki' &&
+    dueStats.totalDue > 0 &&
+    nowTick >= reminderSnoozedUntil;
 
   const activeDetailEntry = useMemo(
     () => entries.find((e) => e.id === detailEntryId) || null,
@@ -562,7 +658,7 @@ export default function App() {
               className="flex items-center gap-2.5 text-left group min-h-[44px]"
               aria-label="Kelimat Ana Sayfa"
             >
-              <KuficLogo variant="interactive" size={32} className="shrink-0" />
+              <KuficLogo variant="interactive" size={38} className="shrink-0" />
               <span className="font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]">
                 KELİMAT
               </span>
@@ -698,8 +794,8 @@ export default function App() {
                 type="button"
                 onClick={() => setShowSettings(true)}
                 className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title="Hesap / YZ / Yedekleme / Kaynaklar"
-                aria-label="Hesap, YZ, Yedekleme ve Basın Kaynakları"
+                title="Hesap / Ayarlar / Yedekleme / Kaynaklar"
+                aria-label="Hesap, Ayarlar, Yedekleme ve Basın Kaynakları"
               >
                 <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -720,6 +816,61 @@ export default function App() {
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-16 pt-8">
+        {showGentleStudyInvite && (
+          <div
+            role="region"
+            aria-label="Tekrar daveti"
+            className={`mb-7 px-4 py-3 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] border-l-2 ${
+              dueScheduledCount > 0 ? 'border-l-[var(--signal-red)]' : 'border-l-[var(--accent)]'
+            } flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+          >
+            <div className="flex items-center gap-2.5 text-xs sm:text-[13px] text-[var(--text-secondary)]">
+              <span
+                className={`w-1.5 h-1.5 shrink-0 ${
+                  dueScheduledCount > 0 ? 'bg-[var(--signal-red)]' : 'bg-[var(--accent)]'
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {dueScheduledCount > 0 ? (
+                  <>
+                    Tekrar vakti gelen{' '}
+                    <strong className="text-[var(--text-primary)] font-semibold">
+                      {dueScheduledCount} kelime
+                    </strong>{' '}
+                    seni bekliyor — kısa bir tazeleme yapmak ister misin?
+                  </>
+                ) : (
+                  <>
+                    Bugün çalışmaya hazır{' '}
+                    <strong className="text-[var(--text-primary)] font-semibold">
+                      {dueStats.newCount} yeni kelime
+                    </strong>{' '}
+                    var.
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setActiveTab('anki')}
+                className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium transition-colors"
+              >
+                Tekrara Geç
+              </button>
+              <button
+                type="button"
+                onClick={handleSnoozeInvitation}
+                className="px-2.5 h-8 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                title="4 saat boyunca gizle"
+              >
+                Sonra
+              </button>
+            </div>
+          </div>
+        )}
+
         {loading ? (
           <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
             VERİTABANI YÜKLENİYOR...
@@ -754,6 +905,10 @@ export default function App() {
             <AnkiReviewView
               entries={entries}
               dueStats={dueStats}
+              dailyNewLimit={dailyNewLimit}
+              onChangeDailyNewLimit={handleChangeDailyNewLimit}
+              reminderEnabled={reminderEnabled}
+              onToggleReminder={handleToggleReminder}
               onUpdateEntry={handleUpdateEntrySilent}
               onOpenLightbox={setLightboxBlob}
             />

@@ -1,7 +1,7 @@
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { PrepositionUsage, PressContext, WordEntry } from '../types/kelimat';
 import { generateId, getTodayDateKey, stripHarakat } from './arabic';
-import { createInitialSRS } from './srs';
+import { normalizeSRS } from './srs';
 
 const ALLOWED_TYPE_TAGS = new Set<string>(TYPE_TAGS);
 
@@ -145,22 +145,7 @@ export function normalizeImportedEntry(raw: Record<string, any>, index = 0): Wor
         }))
     : [];
 
-  const baseSRS = createInitialSRS();
-  const rawSrs = raw.srs || {};
-  const srs = {
-    status: (rawSrs.status === 'learning' || rawSrs.status === 'review' ? rawSrs.status : 'new') as
-      | 'new'
-      | 'learning'
-      | 'review',
-    nextReview:
-      typeof rawSrs.nextReview === 'number' && Number.isFinite(rawSrs.nextReview)
-        ? rawSrs.nextReview
-        : baseSRS.nextReview,
-    interval: typeof rawSrs.interval === 'number' ? rawSrs.interval : 0,
-    easeFactor: typeof rawSrs.easeFactor === 'number' ? rawSrs.easeFactor : 2.5,
-    reps: typeof rawSrs.reps === 'number' ? rawSrs.reps : 0,
-    lapses: typeof rawSrs.lapses === 'number' ? rawSrs.lapses : 0,
-  };
+  const srs = normalizeSRS(raw.srs);
 
   return {
     id: entryId,

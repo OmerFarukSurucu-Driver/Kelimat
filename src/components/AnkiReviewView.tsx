@@ -1,22 +1,117 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Eye } from 'lucide-react';
+import { ArrowRightLeft, Bell, BellOff, Clock, Eye, RotateCcw } from 'lucide-react';
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
 import { highlightArabicSentence, maskArabicSentence } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
-import { calculateNextSRS, createInitialSRS, getPreviewIntervals } from '../utils/srs';
+import {
+  ANKI_LEARN_AHEAD_MS,
+  calculateNextSRS,
+  formatRelativeTimeTR,
+  getPreviewIntervals,
+  normalizeSRS,
+} from '../utils/srs';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
 interface AnkiReviewViewProps {
   entries: WordEntry[];
   dueStats: DueStats;
+  dailyNewLimit: number;
+  onChangeDailyNewLimit: (limit: number) => void;
+  reminderEnabled: boolean;
+  onToggleReminder: () => Promise<void> | void;
   onUpdateEntry: (entry: WordEntry) => Promise<void>;
   onOpenLightbox: (media: Blob | string) => void;
 }
 
+interface UndoRecord {
+  previousEntry: WordEntry;
+  wasGraduatedOut: boolean;
+}
+
+type CardBucket = 'new' | 'learning' | 'review';
+
+function getCardBucket(entry: WordEntry): CardBucket {
+  const s = normalizeSRS(entry.srs).status;
+  if (s === 'new') return 'new';
+  if (s === 'learning' || s === 'relearning') return 'learning';
+  return 'review';
+}
+
+/**
+ * Real Anki v3 Priority Card Selector:
+ * 1. Intraday learning / relearning cards whose timer has elapsed (nextReview <= now), earliest first.
+ * 2. Graduated review cards due now (oldest overdue first).
+ * 3. New cards remaining in today's session.
+ * 4. Anki Learn-Ahead (20 min window): if only learning cards remain waiting <= 20 min,
+ *    allow immediate review so the session finishes cleanly without dead waits.
+ */
+function pickNextAnkiCard(
+  cards: WordEntry[],
+  now: number,
+  isCustomCram: boolean
+): { card: WordEntry; isLearnAhead: boolean } | null {
+  if (cards.length === 0) return null;
+
+  const learningDueNow: WordEntry[] = [];
+  const learningAhead: WordEntry[] = [];
+  const reviewsDue: WordEntry[] = [];
+  const newCards: WordEntry[] = [];
+
+  for (const c of cards) {
+    const srs = normalizeSRS(c.srs);
+    if (srs.status === 'learning' || srs.status === 'relearning') {
+      if (srs.nextReview <= now) {
+        learningDueNow.push(c);
+      } else if (srs.nextReview <= now + ANKI_LEARN_AHEAD_MS) {
+        learningAhead.push(c);
+      }
+    } else if (srs.status === 'review') {
+      if (isCustomCram || srs.nextReview <= now) {
+        reviewsDue.push(c);
+      }
+    } else {
+      newCards.push(c);
+    }
+  }
+
+  if (learningDueNow.length > 0) {
+    learningDueNow.sort((a, b) => normalizeSRS(a.srs).nextReview - normalizeSRS(b.srs).nextReview);
+    return { card: learningDueNow[0], isLearnAhead: false };
+  }
+
+  if (reviewsDue.length > 0) {
+    reviewsDue.sort((a, b) => normalizeSRS(a.srs).nextReview - normalizeSRS(b.srs).nextReview);
+    return { card: reviewsDue[0], isLearnAhead: false };
+  }
+
+  if (newCards.length > 0) {
+    return { card: newCards[0], isLearnAhead: false };
+  }
+
+  if (learningAhead.length > 0) {
+    learningAhead.sort((a, b) => normalizeSRS(a.srs).nextReview - normalizeSRS(b.srs).nextReview);
+    return { card: learningAhead[0], isLearnAhead: true };
+  }
+
+  return null;
+}
+
+const DAILY_LIMIT_OPTIONS = [
+  { value: 10, label: '10 / gün' },
+  { value: 20, label: '20 / gün' },
+  { value: 30, label: '30 / gün' },
+  { value: 50, label: '50 / gün' },
+  { value: 0, label: 'Sınırsız' },
+];
+
 export default function AnkiReviewView({
   entries,
   dueStats,
+  dailyNewLimit,
+  onChangeDailyNewLimit,
+  reminderEnabled,
+  onToggleReminder,
   onUpdateEntry,
   onOpenLightbox,
 }: AnkiReviewViewProps) {
@@ -43,67 +138,181 @@ export default function AnkiReviewView({
     }
   }, [availableTags, scopeTag]);
 
-  const [sessionQueue, setSessionQueue] = useState<WordEntry[] | null>(null);
-  const [currentIdx, setCurrentIdx] = useState(0);
+  // Active Anki study session state
+  const [sessionCards, setSessionCards] = useState<WordEntry[] | null>(null);
+  const [sessionIsCustomCram, setSessionIsCustomCram] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [showClozeHint, setShowClozeHint] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
+  const [undoStack, setUndoStack] = useState<UndoRecord[]>([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [ratingBusy, setRatingBusy] = useState(false);
+
+  // Tick every 5 seconds during an active session so 1dk/10dk learning cards mature right on time!
+  useEffect(() => {
+    if (!sessionCards) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [sessionCards]);
 
   const startSession = () => {
     const now = Date.now();
     const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const isCustom = scope !== 'due';
 
     let pool: WordEntry[] = [];
     if (scope === 'due') {
-      pool = entries.filter((e) => {
-        const srs = e.srs || createInitialSRS();
-        return srs.status === 'new' || srs.nextReview <= now;
-      });
+      const learningList: WordEntry[] = [];
+      const reviewList: WordEntry[] = [];
+      const newList: WordEntry[] = [];
+
+      for (const e of entries) {
+        const srs = normalizeSRS(e.srs);
+        if (srs.status === 'learning' || srs.status === 'relearning') {
+          if (srs.nextReview <= now + ANKI_LEARN_AHEAD_MS) {
+            learningList.push({ ...e, srs });
+          }
+        } else if (srs.status === 'review') {
+          if (srs.nextReview <= now) {
+            reviewList.push({ ...e, srs });
+          }
+        } else {
+          newList.push({ ...e, srs });
+        }
+      }
+
+      learningList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
+      reviewList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
+      // Oldest added new cards first (classic Anki "order added" queue), capped by today's remaining quota
+      newList.sort((a, b) => a.createdAt - b.createdAt);
+      const allowedNew = newList.slice(0, dueStats.newCount);
+
+      pool = [...learningList, ...reviewList, ...allowedNew];
     } else if (scope === 'tag') {
-      pool = entries.filter((e) => (e.typeTags || []).includes(scopeTag));
+      pool = entries
+        .filter((e) => (e.typeTags || []).includes(scopeTag))
+        .map((e) => ({ ...e, srs: normalizeSRS(e.srs) }));
     } else if (scope === 'last7') {
-      pool = entries.filter((e) => e.createdAt >= sevenDaysAgo);
+      pool = entries
+        .filter((e) => e.createdAt >= sevenDaysAgo)
+        .map((e) => ({ ...e, srs: normalizeSRS(e.srs) }));
     }
 
-    setSessionQueue(pool);
-    setCurrentIdx(0);
+    setNowTick(now);
+    setSessionIsCustomCram(isCustom);
+    setSessionCards(pool);
     setFlipped(false);
     setShowClozeHint(false);
     setSessionDoneCount(0);
+    setUndoStack([]);
   };
 
-  const currentCard = sessionQueue && sessionQueue[currentIdx] ? sessionQueue[currentIdx] : null;
+  const activePick = useMemo(
+    () => (sessionCards ? pickNextAnkiCard(sessionCards, nowTick, sessionIsCustomCram) : null),
+    [sessionCards, nowTick, sessionIsCustomCram]
+  );
+
+  const currentCard = activePick?.card ?? null;
+  const isLearnAhead = activePick?.isLearnAhead ?? false;
+
+  // Anki's classic 3-bucket live remaining counters
+  const sessionBucketCounts = useMemo(() => {
+    let newRem = 0;
+    let learningRem = 0;
+    let reviewRem = 0;
+    if (sessionCards) {
+      for (const c of sessionCards) {
+        const b = getCardBucket(c);
+        if (b === 'new') newRem++;
+        else if (b === 'learning') learningRem++;
+        else reviewRem++;
+      }
+    }
+    return { newRem, learningRem, reviewRem };
+  }, [sessionCards]);
 
   const handleRate = useCallback(
     async (rating: SRSRating) => {
-      if (!currentCard) return;
-      const { srs: nextSRS } = calculateNextSRS(currentCard.srs || createInitialSRS(), rating);
+      if (!currentCard || ratingBusy) return;
+      setRatingBusy(true);
+      const now = Date.now();
+      const prevSnapshot: WordEntry = {
+        ...currentCard,
+        srs: normalizeSRS(currentCard.srs),
+      };
+      const { srs: nextSRS } = calculateNextSRS(prevSnapshot.srs, rating, now);
       const updated: WordEntry = { ...currentCard, srs: nextSRS };
-      await onUpdateEntry(updated);
+
+      // Does this card stay in the active session (intraday learning/relearning) or graduate out?
+      const staysInSession =
+        (nextSRS.status === 'learning' || nextSRS.status === 'relearning') &&
+        nextSRS.nextReview <= now + ANKI_LEARN_AHEAD_MS;
 
       setFlipped(false);
       setShowClozeHint(false);
+      setNowTick(now);
+      setUndoStack((prev) => [...prev.slice(-19), { previousEntry: prevSnapshot, wasGraduatedOut: !staysInSession }]);
 
-      if (rating === 'again') {
-        setSessionQueue((prev) => {
-          if (!prev) return prev;
-          const rest = prev.slice(currentIdx + 1);
-          return [...rest, updated];
-        });
-        setCurrentIdx(0);
-      } else {
+      setSessionCards((prev) => {
+        if (!prev) return prev;
+        if (staysInSession) {
+          // Update in place and move to the back so other cards appear first while its timer ticks
+          return [...prev.filter((c) => c.id !== updated.id), updated];
+        }
+        return prev.filter((c) => c.id !== updated.id);
+      });
+
+      if (!staysInSession) {
         setSessionDoneCount((c) => c + 1);
-        setCurrentIdx((i) => i + 1);
+      }
+
+      try {
+        await onUpdateEntry(updated);
+      } finally {
+        setRatingBusy(false);
       }
     },
-    [currentCard, currentIdx, onUpdateEntry]
+    [currentCard, ratingBusy, onUpdateEntry]
   );
 
+  const handleUndo = useCallback(async () => {
+    if (undoStack.length === 0 || ratingBusy) return;
+    const last = undoStack[undoStack.length - 1];
+    setRatingBusy(true);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setFlipped(false);
+    setShowClozeHint(false);
+    setNowTick(Date.now());
+
+    setSessionCards((prev) => {
+      if (!prev) return prev;
+      const without = prev.filter((c) => c.id !== last.previousEntry.id);
+      return [last.previousEntry, ...without];
+    });
+    if (last.wasGraduatedOut) {
+      setSessionDoneCount((c) => Math.max(0, c - 1));
+    }
+
+    try {
+      await onUpdateEntry(last.previousEntry);
+    } finally {
+      setRatingBusy(false);
+    }
+  }, [undoStack, ratingBusy, onUpdateEntry]);
+
   useEffect(() => {
-    if (!currentCard) return;
+    if (sessionCards === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      if (!currentCard) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (!flipped) setFlipped(true);
@@ -116,32 +325,39 @@ export default function AnkiReviewView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentCard, flipped, handleRate]);
+  }, [sessionCards, currentCard, flipped, handleRate, handleUndo]);
 
-  if (sessionQueue === null) {
+  const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
+
+  if (sessionCards === null) {
     return (
       <div className="max-w-2xl mx-auto">
         <div className="pb-6 mb-8 border-b border-[var(--border-strong)]">
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
             Aralıklı Tekrar
           </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            SM-2 hafıza algoritması ile vadesi gelen kelimeleri pekiştirin.
-          </p>
         </div>
 
         <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
             <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">Yeni</div>
+              <div className="text-xs font-medium text-[var(--text-secondary)]">Yeni (Bugün)</div>
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--accent-text)] mt-1">
                 {String(dueStats.newCount).padStart(2, '0')}
               </div>
+              {dueStats.totalNewCount > dueStats.newCount && (
+                <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
+                  toplam {dueStats.totalNewCount}
+                </div>
+              )}
             </div>
             <div className="p-5 text-center">
               <div className="text-xs font-medium text-[var(--text-secondary)]">Öğreniliyor</div>
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--signal-red)] mt-1">
                 {String(dueStats.learningCount).padStart(2, '0')}
+              </div>
+              <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
+                1dk / 10dk adım
               </div>
             </div>
             <div className="p-5 text-center">
@@ -149,6 +365,11 @@ export default function AnkiReviewView({
               <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] mt-1">
                 {String(dueStats.reviewCount).padStart(2, '0')}
               </div>
+              {dueStats.totalDue === 0 && dueStats.nextDueAt && (
+                <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
+                  sonraki: {formatRelativeTimeTR(dueStats.nextDueAt)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -160,8 +381,8 @@ export default function AnkiReviewView({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'due', label: 'Bugün Vadesi Gelenler' },
-                    { id: 'tag', label: 'Etikete Göre Filtrele' },
+                    { id: 'due', label: `Bugün Vadesi Gelenler (${dueStats.totalDue})` },
+                    { id: 'tag', label: 'Etikete Göre Çalış' },
                     { id: 'last7', label: 'Son 7 Gün' },
                   ] as const
                 ).map((opt) => (
@@ -197,33 +418,53 @@ export default function AnkiReviewView({
               )}
             </div>
 
-            <div>
-              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                ÇALIŞMA YÖNÜ
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                  ÇALIŞMA YÖNÜ
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDirection('ar-tr')}
+                    className={`px-2.5 py-2.5 text-xs font-medium border flex items-center justify-center gap-1.5 ${
+                      direction === 'ar-tr'
+                        ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    AR <ArrowRightLeft className="w-3 h-3" aria-hidden="true" /> TR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDirection('tr-ar')}
+                    className={`px-2.5 py-2.5 text-xs font-medium border flex items-center justify-center gap-1.5 ${
+                      direction === 'tr-ar'
+                        ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    TR <ArrowRightLeft className="w-3 h-3" aria-hidden="true" /> AR
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDirection('ar-tr')}
-                  className={`px-3 py-2.5 text-xs font-medium border flex items-center justify-center gap-2 ${
-                    direction === 'ar-tr'
-                      ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                  }`}
+
+              <div>
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                  GÜNLÜK YENİ KART LİMİTİ
+                </div>
+                <select
+                  value={dailyNewLimit}
+                  onChange={(e) => onChangeDailyNewLimit(Number(e.target.value))}
+                  aria-label="Günlük yeni kart limiti"
+                  className="w-full px-3 py-2.5 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 >
-                  Arapça <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" /> Türkçe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDirection('tr-ar')}
-                  className={`px-3 py-2.5 text-xs font-medium border flex items-center justify-center gap-2 ${
-                    direction === 'tr-ar'
-                      ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                  }`}
-                >
-                  Türkçe <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" /> Arapça
-                </button>
+                  {DAILY_LIMIT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -235,8 +476,33 @@ export default function AnkiReviewView({
               Tekrar Oturumunu Başlat
             </button>
 
+            {/* Quiet, Opt-in Study Reminder Control */}
+            <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                {reminderEnabled ? (
+                  <Bell className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+                ) : (
+                  <BellOff className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+                )}
+                Sakin Tekrar Daveti
+              </div>
+              {notifSupported && (
+                <button
+                  type="button"
+                  onClick={onToggleReminder}
+                  className={`px-3 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors shrink-0 ${
+                    reminderEnabled
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                      : 'bg-[var(--bg-app)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {reminderEnabled ? 'Bildirim Açık' : 'Sessiz Bildirim Aç'}
+                </button>
+              )}
+            </div>
+
             <div className="text-center font-mono-swiss text-[11px] text-[var(--text-secondary)]">
-              KISAYOLLAR: [BOŞLUK] CEVABI GÖSTER • [1-4] PUANLA
+              KISAYOLLAR: [BOŞLUK] CEVAP • [1-4] PUANLA • [CTRL+Z] GERİ AL
             </div>
           </div>
         </div>
@@ -252,49 +518,111 @@ export default function AnkiReviewView({
         </div>
         <h3 className="text-xl font-bold mb-2">
           {sessionDoneCount > 0
-            ? `${sessionDoneCount} kart başarıyla tekrar edildi.`
+            ? `${sessionDoneCount} kart başarıyla tamamlandı.`
             : 'Seçili kapsamda bekleyen kart bulunmuyor.'}
         </h3>
         <p className="text-xs text-[var(--text-secondary)] mb-6">
-          SM-2 algoritması bir sonraki tekrar tarihlerinizi güncelledi.
+          {dueStats.nextDueAt
+            ? `Kelimat bir sonraki tekrarları planladı (en yakın kart: ${formatRelativeTimeTR(dueStats.nextDueAt)}).`
+            : 'Kelimat bir sonraki tekrar tarihlerinizi güncelledi.'}
         </p>
-        <button
-          type="button"
-          onClick={() => setSessionQueue(null)}
-          className="px-5 py-2.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] text-xs font-semibold uppercase tracking-wider"
-        >
-          Tekrar Menüsüne Dön
-        </button>
+        <div className="flex items-center justify-center gap-2">
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="px-4 py-2.5 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              Son Kartı Geri Al
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSessionCards(null)}
+            className="px-5 py-2.5 bg-[var(--bg-ink)] text-[var(--text-on-ink)] text-xs font-semibold uppercase tracking-wider"
+          >
+            Tekrar Menüsüne Dön
+          </button>
+        </div>
       </div>
     );
   }
 
-  const intervals = getPreviewIntervals(currentCard.srs || createInitialSRS());
+  const cardSrs = normalizeSRS(currentCard.srs);
+  const currentBucket = getCardBucket(currentCard);
+  const intervals = getPreviewIntervals(cardSrs, nowTick);
   const firstCtx = (currentCard.contexts || [])[0];
-  const remaining = sessionQueue.length - currentIdx;
+  const learnAheadMins = isLearnAhead
+    ? Math.max(1, Math.ceil((cardSrs.nextReview - nowTick) / 60_000))
+    : 0;
 
   return (
     <div className="max-w-2xl mx-auto">
-      <div className="flex items-center justify-between mb-4 font-mono-swiss text-xs">
-        <button
-          type="button"
-          onClick={() => setSessionQueue(null)}
-          className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase"
-        >
-          ← Oturumu Bitir
-        </button>
+      {/* Classic Anki 3-Color Live Queue Header + Undo */}
+      <div className="flex items-center justify-between mb-4 font-mono-swiss text-xs gap-2">
         <div className="flex items-center gap-3">
-          <span className="text-[var(--text-secondary)]">KALAN: {remaining}</span>
-          <span>•</span>
-          <span className="text-[var(--accent-text)] font-semibold">
-            TAMAMLANAN: {sessionDoneCount}
+          <button
+            type="button"
+            onClick={() => setSessionCards(null)}
+            className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] uppercase"
+          >
+            ← Bitir
+          </button>
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={ratingBusy}
+              className="text-[var(--text-secondary)] hover:text-[var(--accent-text)] inline-flex items-center gap-1 uppercase disabled:opacity-40"
+              title="Son puanlamayı geri al (Ctrl+Z)"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              Geri Al
+            </button>
+          )}
+        </div>
+
+        {/* Anki's signature 3 numbers: Blue (New) • Red (Learning) • Ink (Review) */}
+        <div className="flex items-center gap-3">
+          <span
+            title="Yeni kartlar"
+            className={`font-semibold text-[var(--accent-text)] ${
+              currentBucket === 'new' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
+            }`}
+          >
+            {sessionBucketCounts.newRem}
           </span>
+          <span
+            title="Öğrenme / Yeniden öğrenme adımları"
+            className={`font-semibold text-[var(--signal-red)] ${
+              currentBucket === 'learning' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
+            }`}
+          >
+            {sessionBucketCounts.learningRem}
+          </span>
+          <span
+            title="Tekrar kartları"
+            className={`font-semibold text-[var(--text-primary)] ${
+              currentBucket === 'review' ? 'underline underline-offset-4 decoration-2' : 'opacity-75'
+            }`}
+          >
+            {sessionBucketCounts.reviewRem}
+          </span>
+          <span className="text-[var(--text-muted)]">|</span>
+          <span className="text-[var(--text-secondary)]">BİTEN: {sessionDoneCount}</span>
         </div>
       </div>
 
       <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
         <div className="p-9 sm:p-12 text-center border-b border-[var(--border-subtle)]">
-          <div className="flex items-center justify-center gap-1.5 mb-6">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 mb-6">
+            {isLearnAhead && (
+              <span className="inline-flex items-center gap-1 font-mono-swiss text-[10px] uppercase px-2 py-0.5 border border-[var(--signal-red)] text-[var(--signal-red)]">
+                <Clock className="w-3 h-3" aria-hidden="true" />
+                {learnAheadMins} dk erken öğrenme
+              </span>
+            )}
             {(currentCard.typeTags || []).map((t) => (
               <span
                 key={t}
@@ -335,7 +663,7 @@ export default function AnkiReviewView({
               ) : (
                 <div className="mt-4 p-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-right">
                   <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1 text-left uppercase">
-                    İPUCU • {firstCtx.source}
+                    İPUCU • {firstCtx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
                   </div>
                   <p className="font-arabic text-xl text-[var(--text-primary)]">
                     {maskArabicSentence(
@@ -457,7 +785,7 @@ export default function AnkiReviewView({
                         className="bg-[var(--bg-elevated)] p-3 border border-[var(--border-subtle)]"
                       >
                         <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1">
-                          {ctx.source} {ctx.category ? `• ${ctx.category}` : ''}
+                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()} {ctx.category ? `• ${ctx.category}` : ''}
                         </div>
                         {isPredominantlyArabic(ctx.sentence) ? (
                           <p className="font-arabic text-lg text-[var(--text-primary)]">
@@ -489,8 +817,9 @@ export default function AnkiReviewView({
             <div className="grid grid-cols-4 divide-x divide-[var(--border-strong)] border-t-2 border-[var(--border-strong)]">
               <button
                 type="button"
+                disabled={ratingBusy}
                 onClick={() => handleRate('again')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--signal-red)] hover:text-white transition-colors group text-center"
+                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--signal-red)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--signal-red)] group-hover:text-white font-semibold">
                   {intervals.again}
@@ -499,8 +828,9 @@ export default function AnkiReviewView({
               </button>
               <button
                 type="button"
+                disabled={ratingBusy}
                 onClick={() => handleRate('hard')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] transition-colors group text-center"
+                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-on-ink)] font-semibold">
                   {intervals.hard}
@@ -509,8 +839,9 @@ export default function AnkiReviewView({
               </button>
               <button
                 type="button"
+                disabled={ratingBusy}
                 onClick={() => handleRate('good')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white transition-colors group text-center"
+                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.good}
@@ -519,8 +850,9 @@ export default function AnkiReviewView({
               </button>
               <button
                 type="button"
+                disabled={ratingBusy}
                 onClick={() => handleRate('easy')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white transition-colors group text-center"
+                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.easy}

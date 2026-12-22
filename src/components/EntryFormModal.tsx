@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Image as ImageIcon,
+  Info,
   Loader2,
   Mic,
   Newspaper,
@@ -75,6 +76,7 @@ export default function EntryFormModal({
   const [aiNotice, setAiNotice] = useState('');
   const [aiMode, setAiMode] = useState('');
   const [aiQuota, setAiQuota] = useState<AIQuotaInfo | null>(null);
+  const [showAiHelp, setShowAiHelp] = useState(false);
 
   // Media State (Manual for now; YouTube AI clips planned for next phase)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(initialEntry?.audioBlob || null);
@@ -287,18 +289,18 @@ export default function EntryFormModal({
         setAiNotice(`${maziPrefix}${res.warning}`);
       } else {
         setAiNotice(
-          `${maziPrefix}${initialEntry ? 'Tür, kök, çekimler, harf-i cer ve eş/zıt anlamlılar YZ ile tashih edildi' : 'Tür, kök, çekimler, harf-i cer çıkarıldı'} (${d.contexts?.length || 0} bağlam).`
+          `${maziPrefix}${initialEntry ? 'Tür, kök, çekimler, harf-i cer ve eş/zıt anlamlılar tashih edildi' : 'Tür, kök, çekimler, harf-i cer çıkarıldı'} (${d.contexts?.length || 0} bağlam).`
         );
       }
       showToast?.(
         initialEntry
-          ? 'YZ tashihi tamamlandı — kontrol edip Değişiklikleri Kaydet’e basın.'
+          ? 'Tashih tamamlandı — kontrol edip Değişiklikleri Kaydet’e basın.'
           : normalizedChanged
-          ? `Biçim normalize edildi (${nextCanonical}) ve analiz tamamlandı.`
-          : 'YZ morfoloji, harf-i cer ve basın taraması tamamlandı.'
+          ? `Biçim normalize edildi (${nextCanonical}) ve tahlil tamamlandı.`
+          : 'Morfoloji, harf-i cer ve basın taraması tamamlandı.'
       );
     } catch (err: unknown) {
-      setAiNotice(err instanceof Error ? err.message : 'YZ servisine erişilemedi.');
+      setAiNotice(err instanceof Error ? err.message : 'Tahlil servisine erişilemedi.');
     } finally {
       setAiBusy(false);
     }
@@ -452,7 +454,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={word}
                 onChange={(e) => setWord(e.target.value)}
-                placeholder="Örn: أَدْلَى بِـ veya يستهدف veya استهداف"
+                placeholder="Örn: كَتَبَ veya يَكْتُبُ veya كِتَابَة"
                 className="w-full px-3 py-2 font-arabic text-2xl border border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -469,29 +471,44 @@ export default function EntryFormModal({
             </div>
           </div>
 
-          <div className="border-2 border-[var(--accent)] bg-[var(--bg-surface)] p-3 space-y-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="font-mono-swiss text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-text)] flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    MAZİ NORMALİZASYON, KÖK, HARF-İ CER & CANLI BASIN
+          <div className="relative border-2 border-[var(--accent)] bg-[var(--bg-surface)] p-3 space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono-swiss text-[10px] font-semibold uppercase tracking-widest text-[var(--accent-text)] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    MAZİ NORMALİZASYONU · KÖK · HARF-İ CER · CANLI BASIN
                   </span>
-                  {aiQuota && (
+
+                  {/* Hover / Tap Info Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAiHelp((v) => !v)}
+                    onMouseEnter={() => setShowAiHelp(true)}
+                    onMouseLeave={() => setShowAiHelp(false)}
+                    onFocus={() => setShowAiHelp(true)}
+                    onBlur={() => setShowAiHelp(false)}
+                    aria-label="Tahlil açıklaması"
+                    aria-expanded={showAiHelp}
+                    className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--accent-text)] focus:outline-none focus:text-[var(--accent-text)] transition-colors"
+                  >
+                    <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {aiQuota && (
+                  <div>
                     <span
-                      className={`px-1.5 py-0.5 text-[10px] font-mono-swiss ${
+                      className={`inline-block px-1.5 py-0.5 text-[10px] font-mono-swiss ${
                         aiQuota.limitReached
                           ? 'bg-[var(--signal-red)] text-white'
                           : 'border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)]'
                       }`}
                     >
-                      GÜNLÜK YZ KOTA: {aiQuota.used}/{aiQuota.dailyLimit}
+                      Günlük Tahlil Kotası: {aiQuota.used}/{aiQuota.dailyLimit}
                     </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  Mazi/muzari/emir/masdar ne girerseniz girin mazi esas alınır; kök, harf-i cer anlamları ve haber gövdesi cümleleri otomatik çekilir. Uymayan etiketler boş bırakılır.
-                </p>
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -507,11 +524,24 @@ export default function EntryFormModal({
                 ) : (
                   <>
                     <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
-                    {initialEntry ? 'YZ: Tashih Et & Basından Çek' : 'YZ: Analiz Et & Basından Çek'}
+                    {initialEntry ? 'Tashih Et & Basından Çek' : 'Tahlil Et & Basından Çek'}
                   </>
                 )}
               </button>
             </div>
+
+            {showAiHelp && (
+              <div
+                role="tooltip"
+                onMouseEnter={() => setShowAiHelp(true)}
+                onMouseLeave={() => setShowAiHelp(false)}
+                className="absolute left-0 right-0 top-full mt-1.5 z-30 p-3 bg-[var(--bg-ink)] text-[var(--text-on-ink)] border border-[var(--border-strong)] text-xs leading-relaxed shadow-lg"
+              >
+                Mazi, muzari, emir veya masdar; hangi formu girerseniz girin sistem mazi kipi
+                esas alır. Kök, harf-i cer anlamları ve güncel haber metinlerinden örnek cümleler
+                otomatik olarak getirilir. Eşleşmeyen alanlar boş bırakılır.
+              </div>
+            )}
             {aiNotice && (
               <div className="text-[11px] text-[var(--text-primary)] border-t border-[var(--border-subtle)] pt-2 flex items-center justify-between gap-2">
                 <span>{aiNotice}</span>
@@ -527,7 +557,7 @@ export default function EntryFormModal({
           <div className="space-y-3">
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
-                TÜRKÇE ANLAM {getSavedGeminiKey() ? '(BOŞ BIRAKILIRSA YZ DOLDURUR)' : '*'}
+                TÜRKÇE ANLAM {getSavedGeminiKey() ? '(BOŞ BIRAKILIRSA OTOMATİK DOLAR)' : '*'}
               </label>
               <input
                 type="text"
@@ -537,7 +567,7 @@ export default function EntryFormModal({
                   setMeaning(e.target.value);
                   setMeaningTouched(true);
                 }}
-                placeholder="Örn: Açıklama yapmak, oy kullanmak"
+                placeholder="Örn: Yazmak, kaleme almak"
                 className="w-full px-3 py-2 text-sm border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -590,7 +620,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
-                placeholder="د ل و"
+                placeholder="ك ت ب"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -603,7 +633,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={forms}
                 onChange={(e) => setForms(e.target.value)}
-                placeholder="أدلى / يدلي / إدلاء"
+                placeholder="كَتَبَ / يَكْتُبُ / اُكْتُبْ / كِتَابَة"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -616,7 +646,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={preposition}
                 onChange={(e) => setPreposition(e.target.value)}
-                placeholder="بـ / عن / إلى"
+                placeholder="إلى / عن / على"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -694,7 +724,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={synonymsInput}
                 onChange={(e) => setSynonymsInput(e.target.value)}
-                placeholder="تَجَنَّبَ، تَحَاشَى"
+                placeholder="دَوَّنَ، سَطَّرَ"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -707,7 +737,7 @@ export default function EntryFormModal({
                 dir="rtl"
                 value={antonymsInput}
                 onChange={(e) => setAntonymsInput(e.target.value)}
-                placeholder="وَاجَهَ، تَصَدَّى لِـ"
+                placeholder="مَحَا، أَزَالَ"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
             </div>
@@ -732,7 +762,7 @@ export default function EntryFormModal({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] flex flex-wrap gap-2">
                         <span className="font-semibold text-[var(--text-primary)]">
-                          {ctx.source}
+                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
                         </span>
                         {ctx.category && <span>[{ctx.category}]</span>}
                         {ctx.date && <span>{ctx.date}</span>}
@@ -761,7 +791,7 @@ export default function EntryFormModal({
                 MANUEL MEDYA (SES & GÖRSEL)
               </span>
               <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                YOUTUBE YZ KESİT DİNLEME — SONRAKİ SÜRÜM
+                YOUTUBE KESİT DİNLEME — SONRAKİ SÜRÜM
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -888,7 +918,7 @@ export default function EntryFormModal({
             >
               {(aiBusy || saving) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {aiBusy
-                ? 'YZ İşliyor...'
+                ? 'Tahlil Ediliyor...'
                 : saving
                 ? 'Kaydediliyor...'
                 : initialEntry
