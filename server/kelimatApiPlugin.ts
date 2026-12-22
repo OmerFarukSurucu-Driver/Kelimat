@@ -1050,28 +1050,130 @@ async function fetchLiveArabicPressBodyContexts(
   return verified;
 }
 
-function extractJsonBlock(text: string): Record<string, unknown> | null {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : text.trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) return null;
+function tryParseJsonCandidate(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
   try {
-    return JSON.parse(candidate.slice(start, end + 1));
+    const obj = JSON.parse(cleaned);
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? (obj as Record<string, unknown>) : null;
   } catch {
-    return null;
+    try {
+      // Repair common LLM JSON hiccups (trailing commas before } or ])
+      const repaired = cleaned.replace(/,\s*([}\]])/g, '$1');
+      const obj = JSON.parse(repaired);
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? (obj as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
   }
 }
 
-const ALLOWED_GEMINI_MODELS = [
+function extractJsonBlock(text: string): Record<string, unknown> | null {
+  const fencedMatches = Array.from(text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
+  for (let i = fencedMatches.length - 1; i >= 0; i--) {
+    const block = fencedMatches[i][1].trim();
+    const s = block.indexOf('{');
+    const e = block.lastIndexOf('}');
+    if (s !== -1 && e > s) {
+      const parsed = tryParseJsonCandidate(block.slice(s, e + 1));
+      if (parsed) return parsed;
+    }
+  }
+
+  const trimmed = text.trim();
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    const parsed = tryParseJsonCandidate(trimmed.slice(start, end + 1));
+    if (parsed) return parsed;
+  }
+
+  // Fallback: scan from the last '}' backwards for a valid balanced JSON object
+  if (end !== -1) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = end; i >= 0; i--) {
+      const ch = trimmed[i];
+      if (inString) {
+        if (ch === '"' && !escaped) inString = false;
+        escaped = ch === '\\' ? !escaped : false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        escaped = false;
+      } else if (ch === '}') {
+        depth++;
+      } else if (ch === '{') {
+        depth--;
+        if (depth === 0) {
+          const parsed = tryParseJsonCandidate(trimmed.slice(i, end + 1));
+          if (parsed) return parsed;
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractResponseTextFromCandidate(candidate: any): string {
+  const parts: Array<{ thought?: boolean; text?: string }> = Array.isArray(candidate?.content?.parts)
+    ? candidate.content.parts
+    : [];
+  const nonThought = parts
+    .filter((p) => !p?.thought && typeof p?.text === 'string')
+    .map((p) => p.text || '')
+    .join('\n')
+    .trim();
+  if (nonThought) return nonThought;
+  return parts
+    .filter((p) => typeof p?.text === 'string')
+    .map((p) => p.text || '')
+    .join('\n')
+    .trim();
+}
+
+const FALLBACK_GEMINI_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
 ] as const;
 
+const DISCOVERY_TTL_MS = 24 * 60 * 60 * 1000;
 const discoveredModelsCache = new Map<string, { models: string[]; expiresAt: number }>();
 const keyProviderCache = new Map<string, 'aistudio' | 'vertex'>();
 const keyWorkingModelCache = new Map<string, string>();
+
+function isRetiredOrUnsupportedFlashModel(modelName: string): boolean {
+  const m = modelName.toLowerCase();
+  if (/^gemini-(?:1\.|2\.0)(?:-|$)/.test(m)) return true;
+  if (/audio|tts|image|vision|live|embedding|thinking-exp|computer-use|robotics|customtools/i.test(m)) {
+    return true;
+  }
+  return false;
+}
+
+function compareFlashModels(a: string, b: string): number {
+  const parse = (name: string) => {
+    const m = name.toLowerCase().match(/^gemini-(\d+)(?:\.(\d+))?/);
+    const major = m ? Number(m[1]) : 0;
+    const minor = m && m[2] !== undefined ? Number(m[2]) : 0;
+    const isLite = /lite/i.test(name) ? 1 : 0;
+    const isPreview = /preview|exp|-\d{2}-\d{2}|-\d{3}$/i.test(name) ? 1 : 0;
+    const isRollingLatest = /latest$/i.test(name) ? 1 : 0;
+    return { major, minor, isLite, isPreview, isRollingLatest };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  // Stable GA models ALWAYS beat preview/exp models for speed & reliable free-tier quotas
+  if (pa.isPreview !== pb.isPreview) return pa.isPreview - pb.isPreview;
+  if (pa.isRollingLatest !== pb.isRollingLatest) return pa.isRollingLatest - pb.isRollingLatest;
+  if (pb.major !== pa.major) return pb.major - pa.major;
+  if (pb.minor !== pa.minor) return pb.minor - pa.minor;
+  if (pa.isLite !== pb.isLite) return pa.isLite - pb.isLite;
+  return b.localeCompare(a);
+}
 
 function getProviderOrderForKey(apiKey: string): Array<'aistudio' | 'vertex'> {
   const cleanKey = apiKey.trim();
@@ -1109,64 +1211,80 @@ function buildGeminiRequestForProvider(
   };
 }
 
-async function discoverLiveFlashModels(apiKey: string, preferred?: string): Promise<string[]> {
-  const keyHash = apiKey.trim().slice(-12);
-  const baseChain: string[] = [];
+async function discoverLiveFlashModels(
+  apiKey: string,
+  preferred?: string,
+  forceRefresh = false
+): Promise<string[]> {
+  const cleanKey = apiKey.trim();
+  const keyHash = cleanKey.slice(-12);
   const lastWorking = keyWorkingModelCache.get(keyHash);
-  if (lastWorking) baseChain.push(lastWorking);
-  if (preferred && preferred.trim() && !baseChain.includes(preferred.trim())) {
-    baseChain.push(preferred.trim());
-  }
-  for (const m of ALLOWED_GEMINI_MODELS) {
-    if (!baseChain.includes(m)) baseChain.push(m);
+  const cleanPreferred =
+    preferred && preferred.trim() && !isRetiredOrUnsupportedFlashModel(preferred.trim())
+      ? preferred.trim()
+      : '';
+
+  const buildOrdered = (discovered: string[]): string[] => {
+    const ordered: string[] = [];
+    if (lastWorking && discovered.includes(lastWorking)) ordered.push(lastWorking);
+    if (cleanPreferred && discovered.includes(cleanPreferred) && !ordered.includes(cleanPreferred)) {
+      ordered.push(cleanPreferred);
+    }
+    for (const m of discovered) {
+      if (!ordered.includes(m)) ordered.push(m);
+    }
+    return ordered.slice(0, 4);
+  };
+
+  const fallbackChain = Array.from(
+    new Set(
+      [
+        lastWorking && !isRetiredOrUnsupportedFlashModel(lastWorking) ? lastWorking : '',
+        cleanPreferred,
+        ...FALLBACK_GEMINI_MODELS,
+      ].filter(Boolean)
+    )
+  );
+
+  const cached = !forceRefresh ? discoveredModelsCache.get(keyHash) : undefined;
+  if (cached && Date.now() < cached.expiresAt && cached.models.length > 0) {
+    return buildOrdered(cached.models);
   }
 
-  const cached = discoveredModelsCache.get(keyHash);
-  if (cached && Date.now() < cached.expiresAt) {
-    return Array.from(new Set([...baseChain, ...cached.models]));
-  }
-
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
     const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-      headers: { 'x-goog-api-key': apiKey.trim() },
+      headers: { 'x-goog-api-key': cleanKey },
+      signal: ctrl.signal,
     });
-    if (!resp.ok) return baseChain;
+    if (!resp.ok) return fallbackChain;
     const json = await resp.json();
-    const allGenerateModels: string[] = (Array.isArray(json?.models) ? json.models : [])
+    const liveFlashModels: string[] = (Array.isArray(json?.models) ? json.models : [])
       .filter(
         (m: any) =>
           typeof m?.name === 'string' &&
           Array.isArray(m?.supportedGenerationMethods) &&
-          m.supportedGenerationMethods.includes('generateContent') &&
-          !/audio|tts|image|vision|live|embedding|thinking-exp|computer-use|robotics/i.test(m.name)
+          m.supportedGenerationMethods.includes('generateContent')
       )
-      .map((m: any) => String(m.name).replace(/^models\//, ''));
+      .map((m: any) => String(m.name).replace(/^models\//, ''))
+      .filter((name: string) => /^gemini-.*flash/i.test(name) && !isRetiredOrUnsupportedFlashModel(name))
+      .sort(compareFlashModels);
 
-    const flashModels = allGenerateModels
-      .filter((name) => /flash/i.test(name))
-      .sort((a, b) => b.localeCompare(a));
-
-    const gemmaModels = allGenerateModels
-      .filter((name) => /^gemma-(?:[3-9])/i.test(name) && !/(?:^|-)(?:1b|2b|4b|e2b|e4b)(?:-|$)/i.test(name))
-      .sort((a, b) => {
-        const sizeA = Number(a.match(/(\d+)b/i)?.[1] || 0);
-        const sizeB = Number(b.match(/(\d+)b/i)?.[1] || 0);
-        if (sizeB !== sizeA) return sizeB - sizeA;
-        return b.localeCompare(a);
-      });
-
-    const discovered = Array.from(new Set([...flashModels, ...gemmaModels]));
-    if (discovered.length > 0) {
+    const uniqueDiscovered = Array.from(new Set(liveFlashModels));
+    if (uniqueDiscovered.length > 0) {
       discoveredModelsCache.set(keyHash, {
-        models: discovered,
-        expiresAt: Date.now() + 60 * 60 * 1000,
+        models: uniqueDiscovered,
+        expiresAt: Date.now() + DISCOVERY_TTL_MS,
       });
-      return Array.from(new Set([...baseChain, ...discovered]));
+      return buildOrdered(uniqueDiscovered);
     }
   } catch {
-    // ignore discovery network failure
+    // ignore discovery network/timeout failure and use safe fallbacks
+  } finally {
+    clearTimeout(timer);
   }
-  return baseChain;
+  return fallbackChain;
 }
 
 async function callGeminiEnrich(params: {
@@ -1214,171 +1332,211 @@ async function callGeminiEnrich(params: {
     uiLang,
   });
 
-  const modelsToTry = await discoverLiveFlashModels(apiKey, model);
+  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks — automatically picks up gemini-3.8-flash, gemini-2.5-flash, etc.)
+  const keyHash = apiKey.trim().slice(-12);
+  let modelsToTry = await discoverLiveFlashModels(apiKey, model);
   const providersToTry = getProviderOrderForKey(apiKey);
   let data: any = null;
   let parsed: Record<string, unknown> | null = null;
-  const providerErrors: string[] = [];
-  let sawValidProviderRateLimit = false;
+  let usedSearchGrounding = false;
+  const recordedErrors: Array<{ priority: number; message: string }> = [];
+  const deadModels = new Set<string>();
+  const deadProviders = new Set<'aistudio' | 'vertex'>();
 
-  outerLoop: for (const provider of providersToTry) {
-    // If Google AI Studio already recognized the key (only rate-limited 429),
-    // don't fall through to Vertex AI and show a misleading billing 403 error.
-    if (provider === 'vertex' && sawValidProviderRateLimit) break;
+  const recordError = (priority: number, message: string) => {
+    if (!recordedErrors.some((e) => e.message === message)) {
+      recordedErrors.push({ priority, message });
+    }
+  };
 
-    const pName = provider === 'vertex' ? 'Vertex AI' : 'Google AI Studio';
-    let providerLastErr = '';
-    for (const modelId of modelsToTry) {
-      const isGemma = modelId.toLowerCase().startsWith('gemma');
-      // Vertex AI Express publisher path doesn't host open Gemma instruction IDs directly
-      if (provider === 'vertex' && isGemma) continue;
-      const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
-
-      const attemptCall = async (
-        withThinkingZero: boolean,
-        withJsonMime: boolean,
-        withSearchTool: boolean
-      ) => {
-        const generationConfig: Record<string, unknown> = {
-          temperature: 0.15,
-          maxOutputTokens: 2048,
-        };
-        if (!isGemma && withThinkingZero && modelId.startsWith('gemini-2.5')) {
-          generationConfig.thinkingConfig = { thinkingBudget: 0 };
-        }
-        if (!isGemma && withJsonMime && !withSearchTool) {
-          generationConfig.responseMimeType = 'application/json';
-        }
-        const bodyPayload: Record<string, unknown> = {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig,
-        };
-        if (!isGemma && withSearchTool) {
-          bodyPayload.tools = [{ google_search: {} }];
-        }
-        return fetch(reqInfo.url, {
-          method: 'POST',
-          headers: reqInfo.headers,
-          body: JSON.stringify(bodyPayload),
-        });
-      };
-
-      const initialSearch = !isGemma && needSearchGrounding;
-      let resp = await attemptCall(true, true, initialSearch);
-
-      // Free Tier often blocks/rate-limits google_search grounding tool (429/400/403)
-      // even when normal generateContent has plenty of free quota!
-      // Immediately retry the SAME model without google_search (we already scrape real Arabic newspapers for $0!).
-      if (!resp.ok && initialSearch && (resp.status === 429 || resp.status === 400 || resp.status === 403)) {
-        const errPreview = await resp.text();
-        if (errPreview.includes('API_KEY_INVALID')) {
-          providerLastErr = `${pName} (400): API anahtarı geçersiz.`;
-          providerErrors.push(providerLastErr);
-          continue outerLoop;
-        }
-        resp = await attemptCall(true, true, false);
+  const sendGeminiCall = async (
+    provider: 'aistudio' | 'vertex',
+    modelId: string,
+    withSearchTool: boolean,
+    promptText: string,
+    disableThinkingConfig = false
+  ) => {
+    const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.15,
+      maxOutputTokens: 4096,
+    };
+    if (!disableThinkingConfig) {
+      if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      } else if (/^gemini-[3-9]/i.test(modelId)) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
       }
+    }
+    if (!withSearchTool) {
+      generationConfig.responseMimeType = 'application/json';
+    }
+    const bodyPayload: Record<string, unknown> = {
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      generationConfig,
+    };
+    if (withSearchTool) {
+      bodyPayload.tools = [{ google_search: {} }];
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), withSearchTool ? 25000 : 16000);
+    try {
+      return await fetch(reqInfo.url, {
+        method: 'POST',
+        headers: reqInfo.headers,
+        body: JSON.stringify(bodyPayload),
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
-      if (!resp.ok && resp.status === 400) {
-        const errText = await resp.text();
-        let gMsg400 = '';
+  const runPass = async (withSearchTool: boolean, promptText: string) => {
+    let sawRateLimit = false;
+    outerLoop: for (const provider of providersToTry) {
+      if (deadProviders.has(provider)) continue;
+      if (provider === 'vertex' && sawRateLimit) break;
+      const pName = provider === 'vertex' ? 'Vertex AI' : 'Google AI Studio';
+
+      for (const modelId of modelsToTry) {
+        if (deadModels.has(`${provider}:${modelId}`)) continue;
+        let resp: Response;
         try {
-          gMsg400 = String(JSON.parse(errText)?.error?.message || '').trim();
-        } catch {
-          gMsg400 = errText.slice(0, 160);
-        }
-        if (errText.includes('API_KEY_INVALID') || /api key/i.test(gMsg400)) {
-          providerLastErr = `${pName} (400): ${gMsg400 || 'API anahtarı geçersiz.'}`;
-          providerErrors.push(providerLastErr);
-          continue outerLoop;
-        }
-        resp = await attemptCall(false, false, false);
-      }
-
-      // If this model hit a short per-minute RPM limit (429), wait briefly once if Google suggests <= 8s
-      if (!resp.ok && resp.status === 429) {
-        const rateTxt = await resp.text();
-        sawValidProviderRateLimit = true;
-        const retryMatch = rateTxt.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
-        const waitSec = retryMatch ? Number(retryMatch[1]) : 0;
-        if (waitSec > 0 && waitSec <= 8) {
-          await new Promise((r) => setTimeout(r, Math.ceil(waitSec * 1000) + 400));
-          resp = await attemptCall(true, true, false);
-        } else {
-          providerLastErr = `${pName}/${modelId} (429): Ücretsiz dakikalık/günlük hız sınırına ulaşıldı; 15–30 sn bekleyip tekrar deneyin.`;
+          resp = await sendGeminiCall(provider, modelId, withSearchTool, promptText, false);
+        } catch (err: any) {
+          recordError(3, `${pName}/${modelId}: ${err?.name === 'AbortError' ? 'zaman aşımı' : 'ağ hatası'}`);
           continue;
         }
-      }
 
-      if (resp.ok) {
-        const jsonResp = await resp.json();
-        const cand = jsonResp?.candidates?.[0];
-        const rawText = (cand?.content?.parts || [])
-          .map((p: { text?: string }) => p.text || '')
-          .join('\n');
-        const maybeParsed = extractJsonBlock(rawText);
-        if (maybeParsed) {
-          keyProviderCache.set(apiKey.trim().slice(-12), provider);
-          keyWorkingModelCache.set(apiKey.trim().slice(-12), modelId);
-          data = jsonResp;
-          parsed = maybeParsed;
-          break outerLoop;
+        if (resp.status === 400) {
+          const checkTxt = await resp.text();
+          if (/thinking/i.test(checkTxt)) {
+            try {
+              resp = await sendGeminiCall(provider, modelId, withSearchTool, promptText, true);
+            } catch (err: any) {
+              recordError(3, `${pName}/${modelId}: ${err?.name === 'AbortError' ? 'zaman aşımı' : 'ağ hatası'}`);
+              continue;
+            }
+          } else {
+            let gMsg = '';
+            try {
+              gMsg = String(JSON.parse(checkTxt)?.error?.message || '').trim();
+            } catch {
+              gMsg = checkTxt.slice(0, 160);
+            }
+            if (checkTxt.includes('API_KEY_INVALID') || /api key/i.test(gMsg)) {
+              deadProviders.add(provider);
+              recordError(1, `${pName} (400): ${gMsg || 'API anahtarı geçersiz.'}`);
+              continue outerLoop;
+            }
+            recordError(3, `${pName}/${modelId} (400): ${gMsg}`);
+            continue;
+          }
         }
-        providerLastErr = `${pName}/${modelId}: geçersiz JSON döndürdü.`;
-        continue;
-      }
 
-      const errText = await resp.text();
-      let gMsg = '';
-      try {
-        gMsg = String(JSON.parse(errText)?.error?.message || '').trim();
-      } catch {
-        gMsg = errText.slice(0, 160);
-      }
-      if (resp.status === 400 && (errText.includes('API_KEY_INVALID') || /api key/i.test(gMsg))) {
-        providerLastErr = `${pName} (400): ${gMsg || 'API anahtarı geçersiz.'}`;
-        providerErrors.push(providerLastErr);
-        continue outerLoop;
-      }
-      if (resp.status === 401) {
-        providerLastErr = `${pName} (401): ${gMsg || 'Yetkilendirme hatası.'}`;
-        providerErrors.push(providerLastErr);
-        continue outerLoop;
-      }
-      if (resp.status === 403) {
-        providerLastErr = `${pName} (403): ${gMsg}`;
-        providerErrors.push(providerLastErr);
-        continue outerLoop;
-      }
-      if (resp.status === 429) {
-        sawValidProviderRateLimit = true;
-        providerLastErr = `${pName}/${modelId} (429): Ücretsiz dakikalık/günlük hız sınırına ulaşıldı; 15–30 sn bekleyip tekrar deneyin.`;
-        continue;
-      }
-      if (resp.status === 404) {
-        // Don't overwrite a real 429 rate-limit message with an optional fallback model's 404
-        if (!sawValidProviderRateLimit) {
-          providerLastErr = `${pName}/${modelId} (404): ${gMsg || 'Model bulunamadı.'}`;
+        if (resp.ok) {
+          const jsonResp = await resp.json();
+          const cand = jsonResp?.candidates?.[0];
+          const rawText = extractResponseTextFromCandidate(cand);
+          const maybeParsed = extractJsonBlock(rawText);
+          if (maybeParsed) {
+            keyProviderCache.set(keyHash, provider);
+            keyWorkingModelCache.set(keyHash, modelId);
+            data = jsonResp;
+            parsed = maybeParsed;
+            usedSearchGrounding = withSearchTool;
+            return true;
+          }
+          const finishReason = cand?.finishReason ? ` (${cand.finishReason})` : '';
+          recordError(3, `${pName}/${modelId}: geçersiz JSON döndürdü${finishReason}.`);
+          continue;
         }
-        continue;
+
+        const errText = await resp.text();
+        let gMsg = '';
+        try {
+          gMsg = String(JSON.parse(errText)?.error?.message || '').trim();
+        } catch {
+          gMsg = errText.slice(0, 160);
+        }
+        if (resp.status === 400 && (errText.includes('API_KEY_INVALID') || /api key/i.test(gMsg))) {
+          deadProviders.add(provider);
+          recordError(1, `${pName} (400): ${gMsg || 'API anahtarı geçersiz.'}`);
+          continue outerLoop;
+        }
+        if (resp.status === 401 || resp.status === 403) {
+          deadProviders.add(provider);
+          recordError(1, `${pName} (${resp.status}): ${gMsg || 'Yetkilendirme hatası.'}`);
+          continue outerLoop;
+        }
+        if (resp.status === 429) {
+          sawRateLimit = true;
+          recordError(2, `${pName}/${modelId} (429): Dakikalık/günlük ücretsiz hız sınırı dolu; 15–30 sn bekleyip tekrar deneyin.`);
+          continue;
+        }
+        if (resp.status === 404) {
+          deadModels.add(`${provider}:${modelId}`);
+          if (keyWorkingModelCache.get(keyHash) === modelId) {
+            keyWorkingModelCache.delete(keyHash);
+          }
+          recordError(4, `${pName}/${modelId} (404): ${gMsg || 'Model bulunamadı.'}`);
+          continue;
+        }
+        recordError(3, `${pName}/${modelId} (${resp.status}): ${gMsg}`);
       }
-      providerLastErr = `${pName} (${resp.status}): ${gMsg}`;
     }
-    if (providerLastErr) {
-      providerErrors.push(providerLastErr);
+    return false;
+  };
+
+  // PASS 1: Try Google Search Grounding across ALL live Flash models FIRST (fast, real Arabic media!)
+  if (needSearchGrounding) {
+    await runPass(true, prompt);
+    // If every cached model returned 404 (e.g., Google rotated models), force-refresh discovery once
+    if (!parsed && deadModels.size >= modelsToTry.length && deadProviders.size < providersToTry.length) {
+      const refreshed = await discoverLiveFlashModels(apiKey, undefined, true);
+      const brandNew = refreshed.filter((m) => !modelsToTry.includes(m));
+      if (brandNew.length > 0) {
+        modelsToTry = brandNew;
+        await runPass(true, prompt);
+      }
     }
+  }
+  // PASS 2: Only if Dua OR search grounding failed across all live Flash models -> 1 fast searchless call
+  if (!parsed && deadProviders.size < providersToTry.length) {
+    const noSearchPrompt =
+      entryKind === 'dua'
+        ? prompt
+        : `${prompt}\n\nÖNEMLİ EK KURAL: Şu an canlı web araması kapalıdır. ASLA uydurma haber linki veya gazete ana sayfası URL'si yazma! Tüm örneklerde "url": "" bırak; edebi/kitap/Fusha örnekler üretip "source" alanına "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı" veya "Fusha Kullanım" yaz.`;
+    await runPass(false, noSearchPrompt);
   }
 
   if (!data || !parsed) {
-    throw new Error(providerErrors.join(' | ') || 'Gemini API yanıt vermedi.');
+    recordedErrors.sort((a, b) => a.priority - b.priority);
+    const summary = recordedErrors.slice(0, 2).map((e) => e.message).join(' | ');
+    console.warn(`[Kelimat AI] Failed for "${word}" | models=[${modelsToTry.join(', ')}] | ${summary}`);
+    throw new Error(summary || `Modeller yanıt vermedi (${modelsToTry.join(', ')})`);
   }
   const candidate = data?.candidates?.[0];
 
-  const groundingChunks: Array<{ web?: { uri?: string; title?: string } }> =
-    candidate?.groundingMetadata?.groundingChunks || [];
-  const groundingUrls = groundingChunks
-    .map((ch) => ch.web?.uri)
-    .filter((u): u is string => Boolean(u && u.startsWith('http')));
+  const resolveTitleToPubName = (titleOrHost: string): string => {
+    const clean = titleOrHost.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+    for (const [domain, label] of Object.entries(DOMAIN_DISPLAY_NAMES)) {
+      if (clean === domain || clean.endsWith(`.${domain}`)) return label;
+    }
+    return '';
+  };
+
+  const groundingChunks: Array<{ uri: string; title: string; label: string }> = usedSearchGrounding
+    ? (candidate?.groundingMetadata?.groundingChunks || [])
+        .map((ch: any) => {
+          const uri = typeof ch?.web?.uri === 'string' ? ch.web.uri.trim() : '';
+          const title = typeof ch?.web?.title === 'string' ? ch.web.title.trim() : '';
+          const label = resolveTitleToPubName(title) || resolvePublicationName(uri, title);
+          return { uri, title, label };
+        })
+        .filter((ch: { uri: string }) => ch.uri.startsWith('http'))
+    : [];
 
   let canonicalWord =
     typeof parsed.canonicalWord === 'string' && parsed.canonicalWord.trim()
@@ -1409,51 +1567,71 @@ async function callGeminiEnrich(params: {
         verifySentenceForEntry(c.sentence, word, resolvedForms, inputTypeTags))
   );
 
-  // For Dua / Mesel, if Gemini returned natural classical dialogue/literary usage with slight wording variation,
-  // avoid returning 0 contexts on first click (still never allowing unrelated single-verb news!)
-  if ((entryKind === 'dua' || entryKind === 'mesel') && matchedRawContexts.length === 0 && rawContexts.length > 0) {
+  // If verifier filtered out every grounded/classical sentence due to morphological variation, keep Arabic sentences
+  if (matchedRawContexts.length === 0 && rawContexts.length > 0) {
     matchedRawContexts = rawContexts.filter(
       (c: any) =>
         c &&
         typeof c.sentence === 'string' &&
-        !c.url &&
         (c.sentence.match(/[\u0600-\u06FF]/g) || []).length >= 10
     );
   }
 
-  const preFetchedUrls = new Set(
-    preFetchedContexts
-      .map((c) => c.url)
-      .filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
-  );
   const isDeepArticleUrl = (raw: string): boolean => {
     try {
       const u = new URL(raw);
+      if (u.hostname === 'vertexaisearch.cloud.google.com') {
+        return u.pathname.includes('grounding-api-redirect');
+      }
       const clean = u.pathname.replace(/\/+$/, '');
       return clean.length >= 10;
     } catch {
       return false;
     }
   };
-  const verifiedGroundingUrls = groundingUrls.filter(isDeepArticleUrl);
-  const verifiedAllUrls = new Set([...preFetchedUrls, ...verifiedGroundingUrls]);
+  const verifiedGroundingChunks = groundingChunks.filter((ch) => isDeepArticleUrl(ch.uri));
+  const usedChunkIdx = new Set<number>();
 
-  const contexts: PressResult[] = matchedRawContexts.map((c: any, idx: number) => {
+  const contexts: PressResult[] = matchedRawContexts.map((c: any) => {
     const rawUrl = typeof c.url === 'string' ? c.url.trim() : '';
-    const verifiedUrl =
-      rawUrl && verifiedAllUrls.has(rawUrl) && isDeepArticleUrl(rawUrl)
-        ? rawUrl
-        : verifiedGroundingUrls[idx] || '';
     let src = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
-    const looksLikeBookOrAi = /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog)/i.test(
+    const looksLikeBookOrAi = /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog|Book|Literature)/i.test(
       src
     );
-    if (!verifiedUrl && (!src || !looksLikeBookOrAi)) {
+
+    let matchedChunk: { uri: string; title: string; label: string } | undefined;
+    if (usedSearchGrounding && !looksLikeBookOrAi && verifiedGroundingChunks.length > 0) {
+      const srcLower = src.toLowerCase();
+      let pickIdx = verifiedGroundingChunks.findIndex(
+        (ch, i) =>
+          !usedChunkIdx.has(i) &&
+          srcLower &&
+          (ch.title.toLowerCase().includes(srcLower) ||
+            ch.label.toLowerCase().includes(srcLower) ||
+            srcLower.includes(ch.label.toLowerCase()))
+      );
+      if (pickIdx === -1) {
+        pickIdx = verifiedGroundingChunks.findIndex((_, i) => !usedChunkIdx.has(i));
+      }
+      if (pickIdx !== -1) {
+        usedChunkIdx.add(pickIdx);
+        matchedChunk = verifiedGroundingChunks[pickIdx];
+      }
+    }
+
+    const verifiedUrl =
+      matchedChunk?.uri ||
+      (usedSearchGrounding && isDeepArticleUrl(rawUrl) ? rawUrl : '');
+
+    if (matchedChunk && (!src || looksLikeBookOrAi)) {
+      src = matchedChunk.label || matchedChunk.title;
+    } else if (!verifiedUrl && (!src || !looksLikeBookOrAi)) {
       src = entryKind === 'dua' ? 'Fusha Diyalog' : 'Fusha Kullanım';
     }
+
     return {
       sentence: String(c.sentence).trim(),
-      source: src || 'Fusha Kullanım',
+      source: src || (verifiedUrl ? resolvePublicationName(verifiedUrl) : 'Fusha Kullanım'),
       category: DOMAIN_TAGS.includes(c.category) ? c.category : inferDomainFromArabicText(c.sentence),
       date: String(c.date || formatDateTR()).trim(),
       url: verifiedUrl,
@@ -1861,7 +2039,7 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
-            // 1. Run local Mazi + Root + Harf-i Cer normalizer ONLY for offline fallback / live press query hints
+            // 1. Run local Mazi + Root + Harf-i Cer normalizer ONLY for keyless offline fallback
             const localMorph = entryClass.isMultiWord
               ? {
                   canonicalWord: word,
@@ -1873,22 +2051,9 @@ export function kelimatApiPlugin(): Plugin {
                   domainTags: [],
                 }
               : analyzeArabicMorphologyLocally(word);
-            const searchWord = entryClass.isMultiWord ? word : localMorph.canonicalWord || word;
-            const combinedLocalForms = entryClass.isMultiWord
-              ? ''
-              : [forceRefresh ? '' : forms, word, localMorph.forms].filter(Boolean).join(' / ');
 
-            // 2. Priority 1: Live Arabic Press FIRST (except Dua/Nezaket)
-            const skipPressScrape = contextStyle === 'dua';
-            const bodyContexts = skipPressScrape
-              ? []
-              : await fetchLiveArabicPressBodyContexts(
-                  searchWord,
-                  domains,
-                  combinedLocalForms,
-                  effectiveTypeTags
-                );
-
+            // 2. API-FIRST: When user has a Gemini API key, skip slow Bing RSS + HTML scraping completely!
+            //    Go straight to ONE fast Gemini + Google Search Grounding call (~2-4s total!).
             if (apiKey) {
               const quotaBefore = readDailyQuota();
               if (quotaBefore.limitReached) {
@@ -1897,7 +2062,7 @@ export function kelimatApiPlugin(): Plugin {
                   JSON.stringify({
                     mode: 'press-live-fallback',
                     quota: quotaBefore,
-                    warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}). Ücretsiz yerel mazi/kök tahlili ve canlı basın gövdesi kullanıldı.`,
+                    warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}).`,
                     data: {
                       canonicalWord: localMorph.canonicalWord,
                       vocalizedWord: localMorph.canonicalWord,
@@ -1911,7 +2076,7 @@ export function kelimatApiPlugin(): Plugin {
                         preposition: localMorph.preposition,
                       },
                       prepositionUsages: localMorph.prepositionUsages,
-                      contexts: bodyContexts,
+                      contexts: [],
                     },
                   })
                 );
@@ -1931,47 +2096,9 @@ export function kelimatApiPlugin(): Plugin {
                   onlyContexts,
                   reanalyze: forceRefresh,
                   uiLang,
-                  preFetchedContexts: bodyContexts,
+                  preFetchedContexts: [],
                 });
                 const quotaAfter = incrementDailyQuota();
-
-                // Only run an extra single-word live fetch if Gemini found a different Mazi lemma for a SINGLE word
-                let finalContexts = [...aiResult.contexts];
-                if (
-                  !entryClass.isMultiWord &&
-                  finalContexts.length < 2 &&
-                  aiResult.canonicalWord &&
-                  getCoreNormalized(aiResult.canonicalWord) !== getCoreNormalized(searchWord)
-                ) {
-                  const extraBody = await fetchLiveArabicPressBodyContexts(
-                    aiResult.canonicalWord,
-                    domains,
-                    [aiResult.morphology?.forms, word].filter(Boolean).join(' / '),
-                    typeTags
-                  );
-                  const existingKeys = new Set(
-                    finalContexts.map((c) => stripHarakat(c.sentence).slice(0, 35))
-                  );
-                  for (const item of extraBody) {
-                    const key = stripHarakat(item.sentence).slice(0, 35);
-                    if (!existingKeys.has(key) && finalContexts.length < 3) {
-                      finalContexts.push(item);
-                      existingKeys.add(key);
-                    }
-                  }
-                }
-
-                // Ensure any verified real body contexts from step 2 are preserved if space remains
-                const seen = new Set(finalContexts.map((c) => stripHarakat(c.sentence).slice(0, 35)));
-                for (const item of bodyContexts) {
-                  const key = stripHarakat(item.sentence).slice(0, 35);
-                  if (!seen.has(key) && finalContexts.length < 3) {
-                    finalContexts.push(item);
-                    seen.add(key);
-                  }
-                }
-
-                aiResult.contexts = finalContexts;
 
                 const responsePayload = {
                   mode: 'gemini-grounded',
@@ -1984,7 +2111,6 @@ export function kelimatApiPlugin(): Plugin {
                       : undefined,
                   data: aiResult,
                 };
-                // Never cache empty context results so retrying works immediately
                 if (aiResult.contexts.length > 0) {
                   setCached(aiEnrichCache, enrichCacheKey, responsePayload);
                 }
@@ -1998,7 +2124,7 @@ export function kelimatApiPlugin(): Plugin {
                   JSON.stringify({
                     mode: 'press-live-fallback',
                     quota: readDailyQuota(),
-                    warning: `Gemini API yanıt vermedi (${geminiErr?.message || 'hata'}). Yerel mazi/kök analizi ve gerçek haber gövdeleri kullanıldı.`,
+                    warning: `Gemini API yanıt vermedi (${geminiErr?.message || 'hata'}).`,
                     data: {
                       canonicalWord: localMorph.canonicalWord,
                       vocalizedWord: localMorph.canonicalWord,
@@ -2012,13 +2138,28 @@ export function kelimatApiPlugin(): Plugin {
                         preposition: localMorph.preposition,
                       },
                       prepositionUsages: localMorph.prepositionUsages,
-                      contexts: bodyContexts,
+                      contexts: [],
                     },
                   })
                 );
                 return;
               }
             }
+
+            // Keyless fallback ONLY (when user has NOT added a Gemini API key)
+            const searchWord = entryClass.isMultiWord ? word : localMorph.canonicalWord || word;
+            const combinedLocalForms = entryClass.isMultiWord
+              ? ''
+              : [forceRefresh ? '' : forms, word, localMorph.forms].filter(Boolean).join(' / ');
+            const bodyContexts =
+              contextStyle === 'dua'
+                ? []
+                : await fetchLiveArabicPressBodyContexts(
+                    searchWord,
+                    domains,
+                    combinedLocalForms,
+                    effectiveTypeTags
+                  );
 
             // No API key: local Mazi/Root normalizer + strict zero-guess tagging + live article body contexts
             res.statusCode = 200;

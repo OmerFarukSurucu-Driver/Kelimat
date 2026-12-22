@@ -1,6 +1,6 @@
 export type SRSStatus = 'new' | 'learning' | 'review' | 'relearning';
 export type SRSRating = 'again' | 'hard' | 'good' | 'easy';
-export type ActiveTab = 'daily' | 'tags' | 'anki';
+export type ActiveTab = 'daily' | 'tags' | 'graph' | 'anki';
 
 export interface SRSState {
   status: SRSStatus;

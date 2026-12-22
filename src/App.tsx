@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   Sun,
   Tag,
   WifiOff,
@@ -71,6 +72,7 @@ import {
 
 // Code-split heavy views and modals for faster initial load
 const AnkiReviewView = lazy(() => import('./components/AnkiReviewView'));
+const WordGraphView = lazy(() => import('./components/WordGraphView'));
 const DetailIndexCardModal = lazy(() => import('./components/DetailIndexCardModal'));
 const EntryFormModal = lazy(() => import('./components/EntryFormModal'));
 const SettingsModal = lazy(() => import('./components/SettingsModal'));
@@ -111,6 +113,7 @@ export default function App() {
   const [pressSources, setPressSources] = useState<PressSource[]>(DEFAULT_PRESS_SOURCES);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('daily');
+  const [graphFocusEntryId, setGraphFocusEntryId] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('kelimat_theme');
@@ -817,6 +820,12 @@ export default function App() {
 
   const clearTags = useCallback(() => setSelectedTags([]), []);
 
+  const handleViewInGraph = useCallback((id: string) => {
+    setDetailEntryId(null);
+    setGraphFocusEntryId(id);
+    setActiveTab('graph');
+  }, []);
+
   const handleUpdateCustomSources = useCallback(
     async (customList: PressSource[]) => {
       if (!authUser) return;
@@ -973,6 +982,22 @@ export default function App() {
                   aria-hidden="true"
                 />
                 {t('navTags')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('graph')}
+                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
+                  activeTab === 'graph'
+                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Share2
+                  className={`w-3.5 h-3.5 ${activeTab === 'graph' ? 'text-[var(--accent-text)]' : ''}`}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
+                {t('navGraph')}
               </button>
               <button
                 type="button"
@@ -1234,6 +1259,24 @@ export default function App() {
             onSelectEntry={setDetailEntryId}
             onEditEntry={setEditingEntry}
           />
+        ) : activeTab === 'graph' ? (
+          <Suspense
+            fallback={
+              <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
+                {t('loadingGraphModule')}
+              </div>
+            }
+          >
+            <WordGraphView
+              allEntries={entries}
+              entries={filteredEntries}
+              darkMode={darkMode}
+              focusEntryId={graphFocusEntryId}
+              onFocusEntry={setGraphFocusEntryId}
+              onOpenDetailCard={setDetailEntryId}
+              onCreateNew={() => setEditingEntry('new')}
+            />
+          </Suspense>
         ) : (
           <Suspense
             fallback={
@@ -1259,7 +1302,7 @@ export default function App() {
       {/* MOBILE BOTTOM NAVIGATION */}
       <nav
         aria-label={t('bottomNavAria')}
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-3 pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-4 pb-safe"
       >
         <button
           type="button"
@@ -1286,6 +1329,19 @@ export default function App() {
         >
           <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.1 : 1.75} aria-hidden="true" />
           {t('navTags')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('graph')}
+          aria-current={activeTab === 'graph' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
+            activeTab === 'graph'
+              ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
+              : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
+          }`}
+        >
+          <Share2 className="w-4 h-4" strokeWidth={activeTab === 'graph' ? 2.1 : 1.75} aria-hidden="true" />
+          {t('navGraph')}
         </button>
         <button
           type="button"
@@ -1317,6 +1373,7 @@ export default function App() {
             pressSources={pressSources}
             findEntryByArabic={findEntryByArabic}
             onJumpToEntry={setDetailEntryId}
+            onViewInGraph={() => handleViewInGraph(activeDetailEntry.id)}
             onClose={() => setDetailEntryId(null)}
             onEdit={() => setEditingEntry(activeDetailEntry)}
             onDelete={() => handleDeleteEntry(activeDetailEntry.id)}

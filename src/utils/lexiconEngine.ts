@@ -539,15 +539,19 @@ export function verifySentenceForEntry(
     return false;
   }
 
-  // kind === 'single': match base token OR any explicitly listed single-word conjugated form
+  // kind === 'single': match base token OR any explicitly listed single-word conjugated/plural form
   const targetCandidates = new Set<string>();
   const primaryToken = phraseNorm.split(/\s+/)[0] || '';
   if (primaryToken.length >= 2) targetCandidates.add(primaryToken);
 
   if (forms) {
-    for (const piece of forms.split(/[/،,\-|]+/)) {
+    // Strip plural/singular markers like "ج." / "م." and parentheses so "ج. أُسُودٌ، آسَادٌ" yields ["اسود", "اساد"]!
+    const cleanedForms = forms
+      .replace(/(?:^|[\s/،,(])(?:ج|م|مث)\.\s*/g, ' ')
+      .replace(/[()[\]]/g, ' ');
+    for (const piece of cleanedForms.split(/[/،,\-|\s]+/)) {
       const norm = normalizeArabicText(piece);
-      if (norm.length >= 3 && !norm.includes(' ')) {
+      if (norm.length >= 3) {
         targetCandidates.add(norm);
       }
     }
@@ -681,29 +685,27 @@ export function buildUnifiedLexiconPrompt(params: {
     contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCELİK: CANLI BASIN):
    - Yukarıda canlı Arap basınından çekilen GERÇEK haber cümlelerini ve gerçek URL'lerini AYNEN koru! Her biri için "note" alanına kısa Türkçe kullanım notu yaz.`;
   } else if (kind === 'mesel') {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (MESEL — ÖNCE MEDYA, YOKSA EDEBİYAT/HİTABET):
-   - ${preFetchedContexts.length > 0 ? 'Yukarıdaki gerçek medya örneğini AYNEN koru. ' : ''}${
-      allowWebSearch
-        ? 'Önce Google Arama ile BU MESELİN TAMAMININ (sadece içindeki bir fiilin değil!) güncel Arap basınında veya köşe yazılarında geçtiği gerçek bir cümle ara. '
-        : ''
-    }Güncel medyada meselin TAMAMI geçmiyorsa, Arapça edebiyat kitapları, hikâye/hitabet metinleri veya köşe yazısı üslubunda MESELİN TAMAMINI içeren 2 adet KISA (1-2 cümle, max ~30 kelime — uzun paragraf YASAK) örnek yaz.
-   - Kitap/üretim örneklerinde "source": "Edebiyat Kitabı", "Hikâye / Hitabet" veya "Fusha Kullanım", "url": "" olsun. ASLA uydurma URL veya gazete ana sayfası yazma!`;
+    contextRule = `3. BAĞLAM ÖRNEKLERİ (MESEL — ÖNCE GOOGLE ARAMA İLE CANLI MEDYA, YOKSA EDEBİYAT/HİTABET):
+   - ${
+     allowWebSearch
+       ? 'MUTLAKA Google Arama (google_search) aracını kullan! BU MESELİN TAMAMININ (sadece içindeki bir fiilin değil!) güncel Arap basınında veya köşe yazılarında geçtiği 2 gerçek, kısa cümle bul. '
+       : ''
+   }Aramada meselin TAMAMI medyada çıkmazsa, Arapça edebiyat kitapları, hikâye/hitabet metinleri veya köşe yazısı üslubunda MESELİN TAMAMINI içeren 2 adet KISA (1-2 cümle, max ~30 kelime) örnek yaz.
+   - Gerçek haber bulduğunda "source" alanına gazete adını ve "url" alanına bulduğun gerçek makale linkini yaz. Yalnızca kitap/Fusha üretiminde "url": "" bırakıp "source": "Edebiyat Kitabı" veya "Fusha Kullanım" yaz.`;
   } else if (kind === 'kalip' || kind === 'tabir') {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (${kind === 'kalip' ? 'KALIP' : 'TABİR'} — ÖNCE CANLI MEDYA, YOKSA KİTAP/FUSHA):
-   - ${preFetchedContexts.length > 0 ? 'Yukarıdaki gerçek medya örneğini AYNEN koru. ' : ''}${
-      allowWebSearch
-        ? 'Önce Google Arama ile BU İFADENİN TAMAMININ (ASLA sadece içindeki fiilin tek başına geçtiği ilgisiz haberler değil!) güncel Arapça gazete/dergi makalelerinde geçtiği 2-3 gerçek, KISA tam cümle bul. '
-        : ''
-    }Medyada ifadenin TAMAMI bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından ifadenin TAMAMINI içeren KISA (1-2 cümle, max ~30 kelime) bağlam örnekleriyle 2 örneğe tamamla.
-   - Doğrulanmış web makale linki yoksa "url": "" bırak ve "source" alanına kitap türünü ("Edebiyat Kitabı", "İktisat Kitabı", "Hukuk Kitabı", "Hikâye / Hitabet") veya "Fusha Kullanım" yaz.`;
+    contextRule = `3. BAĞLAM ÖRNEKLERİ (${kind === 'kalip' ? 'KALIP' : 'TABİR'} — ÖNCE GOOGLE ARAMA İLE CANLI MEDYA):
+   - ${
+     allowWebSearch
+       ? 'MUTLAKA Google Arama (google_search) aracını kullan! BU İFADENİN TAMAMININ güncel Arapça haber sitelerinde (El-Cezire, Şarku\'l-Evsat, BBC Arabic, El-Arabi el-Cedid, Sky News Arabia, El-Arabiye, France 24 Arabic vb.) bizzat geçtiği 2-3 GERÇEK, kısa haber cümlesi bul; her birine gerçek gazete adını ("source") ve makale tarihini ("date") yaz. '
+       : ''
+   }Yalnızca Google Arama'da ifadenin TAMAMI hiç bulunamazsa edebiyat, iktisat veya hukuk kitaplarından KISA (1-2 cümle) 2 bağlam yazıp "url": "" bırak.`;
   } else {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCE CANLI MEDYA, YOKSA KİTAP/FUSHA):
-   - ${preFetchedContexts.length > 0 ? 'Yukarıdaki gerçek gazete cümlesini AYNEN koru. ' : ''}${
-      allowWebSearch
-        ? 'Önce Google Arama ile hedef kelimenin (ve sabit harf-i ceri varsa onunla birlikte) güncel Arapça gazete/dergi makale gövdelerinde bizzat geçtiği 2-3 gerçek, KISA tam cümle bul. '
-        : ''
-    }Güncel medyada yeterli örnek bulunamazsa edebiyat, hikâye/hitabet, iktisat veya hukuk kitaplarından KISA (1-2 cümle, max ~30 kelime) bağlam ekle.
-   - Doğrulanmış makale linki yoksa ASLA uydurma URL veya gazete ana sayfası yazma ("url": "" bırak, "source" olarak kitap türü veya "Fusha Kullanım" yaz).`;
+    contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCE GOOGLE ARAMA İLE CANLI ARAP BASINI — ZORUNLU!):
+   - ${
+     allowWebSearch
+       ? 'MUTLAKA Google Arama (google_search) aracını kullan! Hedef Arapça kelimenin (sabit harf-i ceri varsa onunla birlikte, isimse tekil/çoğul hâliyle, fiilse mazi/muzari/masdar çekimiyle) güncel Arapça gazete/haber makalelerinde (El-Cezire, Şarku\'l-Evsat, BBC Arabic, El-Arabi el-Cedid, Sky News Arabia, El-Arabiye, France 24 Arabic, Eş-Şark vb.) bizzat geçtiği 2-3 GERÇEK, kısa haber cümlesi bul! Her örnekte "source" gazetenin adı, "date" haber tarihi (GG.AA.YYYY) olsun. '
+       : ''
+   }Yalnızca kelime son derece nadir/arkaik olup güncel medyada hiç geçmiyorsa edebiyat, iktisat veya hukuk kitaplarından KISA (1-2 cümle) bağlam yazıp "url": "" bırak.`;
   }
 
   return `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını araştırmacısısın.

@@ -158,6 +158,10 @@ export function isRealArticleUrl(rawUrl?: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    // Always accept official Google Search Grounding redirect URLs from Gemini
+    if (parsed.hostname === 'vertexaisearch.cloud.google.com') {
+      return parsed.pathname.includes('grounding-api-redirect');
+    }
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
     // Reject bare homepages or top-level section roots like "/", "/arabic", "/news", "/ar"
     if (!cleanPath || cleanPath.length < 10) return false;
@@ -178,6 +182,10 @@ export function buildMarkedSourceUrl(
   extraForms = ''
 ): string {
   if (!url) return '';
+  // Never append text fragments onto Google Grounding redirect URLs (keep redirect pristine)
+  if (url.includes('vertexaisearch.cloud.google.com/grounding-api-redirect')) {
+    return url;
+  }
   const baseUrl = url.split('#')[0];
   const cleanSentence = sentence.replace(/\.\.\.$/, '').replace(/\s+/g, ' ').trim();
   if (!cleanSentence) return url;

@@ -7,6 +7,7 @@ import {
   Loader2,
   Newspaper,
   RefreshCw,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -31,6 +32,7 @@ interface DetailIndexCardModalProps {
   pressSources: PressSource[];
   findEntryByArabic: (arabicText: string) => WordEntry | null;
   onJumpToEntry: (id: string) => void;
+  onViewInGraph?: () => void;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -44,6 +46,7 @@ export default function DetailIndexCardModal({
   pressSources,
   findEntryByArabic,
   onJumpToEntry,
+  onViewInGraph,
   onClose,
   onEdit,
   onDelete,
@@ -287,6 +290,18 @@ export default function DetailIndexCardModal({
                 )}
                 <span className="hidden sm:inline">{t('detailAnalyze')}</span>
               </button>
+              {onViewInGraph && (
+                <button
+                  type="button"
+                  onClick={onViewInGraph}
+                  className="px-2.5 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-[var(--text-primary)] text-xs font-medium transition-colors"
+                  title={t('detailViewInGraphTitle')}
+                  aria-label={t('detailViewInGraphTitle')}
+                >
+                  <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('detailViewInGraph')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onEdit}
