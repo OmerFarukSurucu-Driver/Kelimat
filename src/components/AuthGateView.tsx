@@ -1,14 +1,9 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Loader2, LogIn, Moon, Settings2, Sun, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, Loader2, LogIn, Moon, Sun, UserPlus } from 'lucide-react';
 import { KuficLogo } from './KuficLogo';
 import { LanguageSwitcher, useI18n } from '../i18n/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
-import {
-  getSupabaseClient,
-  getSupabaseConfig,
-  isSupabaseConfigured,
-  saveLocalSupabaseConfig,
-} from '../services/supabaseClient';
+import { getSupabaseClient } from '../services/supabaseClient';
 
 interface AuthGateViewProps {
   darkMode: boolean;
@@ -50,13 +45,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   onAuthSuccess,
 }) => {
   const { t, lang } = useI18n();
-  const [configured, setConfigured] = useState(() => isSupabaseConfigured());
-  const [showConfigPanel, setShowConfigPanel] = useState(() => !isSupabaseConfigured());
-
-  // Supabase connection config fields (fallback when VITE_SUPABASE_* env vars are not set yet)
-  const initialCfg = getSupabaseConfig();
-  const [sbUrl, setSbUrl] = useState(initialCfg.url);
-  const [sbAnonKey, setSbAnonKey] = useState(initialCfg.anonKey);
 
   // Auth form fields
   const [mode, setMode] = useState<AuthMode>('login');
@@ -70,22 +58,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  const handleSaveSupabaseConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    setInfoMsg('');
-    const trimmedUrl = sbUrl.trim().replace(/\/+$/, '');
-    const trimmedKey = sbAnonKey.trim();
-    if (!trimmedUrl.startsWith('https://') || trimmedKey.length < 20) {
-      setErrorMsg(t('authConfigInvalid'));
-      return;
-    }
-    saveLocalSupabaseConfig(trimmedUrl, trimmedKey);
-    setConfigured(true);
-    setShowConfigPanel(false);
-    setInfoMsg(t('authConfigSaved'));
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -93,8 +65,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
     const sb = getSupabaseClient();
     if (!sb) {
-      setShowConfigPanel(true);
-      setErrorMsg(t('authConfigMissing'));
+      setErrorMsg(t('authErrGeneric'));
       return;
     }
 
@@ -179,22 +150,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       <header className="w-full px-safe">
         <div className="px-4 sm:px-6 h-14 [@media(max-height:520px)]:h-11 flex items-center justify-end gap-2">
           <LanguageSwitcher compact />
-          <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-elevated)]">
-            {getSupabaseConfig().source !== 'env' && (
-              <button
-                type="button"
-                onClick={() => setShowConfigPanel((v) => !v)}
-                className={`h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                  showConfigPanel
-                    ? 'bg-[var(--accent)] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
-                }`}
-                title={t('authServerTitle')}
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{t('authServerBtn')}</span>
-              </button>
-            )}
+          <div className="flex items-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
             <button
               type="button"
               onClick={onToggleDarkMode}
@@ -235,82 +191,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           </div>
 
           <div>
-            {showConfigPanel ? (
-              <form
-                onSubmit={handleSaveSupabaseConfig}
-                className="border-t-2 border-t-[var(--signal-red)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-6 sm:p-7 space-y-5"
-              >
-                <div>
-                  <div className="font-mono-swiss text-[11px] uppercase tracking-wider text-[var(--signal-red)] font-semibold flex items-center gap-2">
-                    <KeyRound className="w-3.5 h-3.5" />
-                    {t('authConfigTag')}
-                  </div>
-                  <h2 className="mt-1.5 font-display text-xl font-bold text-[var(--text-primary)]">
-                    {t('authConfigHeading')}
-                  </h2>
-                  <p className="mt-1.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                    {t('authConfigDesc')}
-                  </p>
-                </div>
-
-                {errorMsg && (
-                  <div className="p-3 border-s-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
-                    {errorMsg}
-                  </div>
-                )}
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Supabase Project URL
-                    </label>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      required
-                      value={sbUrl}
-                      onChange={(e) => setSbUrl(e.target.value)}
-                      placeholder="https://xxxxxxxxxxxx.supabase.co"
-                      className="w-full px-3 py-2.5 text-xs font-mono-swiss bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Supabase Anon / Publishable Key
-                    </label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      required
-                      value={sbAnonKey}
-                      onChange={(e) => setSbAnonKey(e.target.value)}
-                      placeholder="eyJhbGciOi... / sb_publishable_..."
-                      className="w-full px-3 py-2.5 text-xs font-mono-swiss bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  {configured && (
-                    <button
-                      type="button"
-                      onClick={() => setShowConfigPanel(false)}
-                      className="h-10 px-4 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
-                    >
-                      {t('cancelShort')}
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="h-10 px-5 text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white transition-colors"
-                  >
-                    {t('authSaveAndContinue')}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                {/* Mode Tabs */}
+            <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+              {/* Mode Tabs */}
                 <div className="grid grid-cols-2 border-b border-[var(--border-subtle)]">
                   <button
                     type="button"
@@ -489,7 +371,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   </div>
                 </form>
               </div>
-            )}
           </div>
         </div>
       </main>
