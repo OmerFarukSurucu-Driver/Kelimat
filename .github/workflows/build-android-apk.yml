@@ -2,7 +2,6 @@ name: Build Android APK
 
 on:
   push:
-    branches: ['main']
     tags: ['v*']
   workflow_dispatch:
 
@@ -10,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk
+  group: android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -94,14 +93,14 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            --out "release-apk/Kelimat-v${VERSION}.apk" \
+            --out "release-apk/Kelimat-Release-v${VERSION}.apk" \
             release-apk/aligned.apk
 
-          "$BUILD_TOOLS/apksigner" verify --verbose "release-apk/Kelimat-v${VERSION}.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "release-apk/Kelimat-Release-v${VERSION}.apk"
           rm -f release-apk/kelimat.jks release-apk/aligned.apk
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "apk_path=release-apk/Kelimat-v${VERSION}.apk" >> "$GITHUB_OUTPUT"
+          echo "apk_path=release-apk/Kelimat-Release-v${VERSION}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -121,7 +120,7 @@ jobs:
 
             ### Kurulum (Android)
             1. Telefonunuzda daha önce yüklü eski bir Kelimat uygulaması varsa önce kaldırın.
-            2. Aşağıdaki `Kelimat-v${{ steps.pkg.outputs.version }}.apk` dosyasını indirin ve dokunarak yükleyin.
+            2. Aşağıdaki `Kelimat-Release-v${{ steps.pkg.outputs.version }}.apk` dosyasını indirin ve dokunarak yükleyin.
             3. Google Play Protect uyarısı çıkarsa **Diğer ayrıntılar → Yine de yükle** seçeneğini kullanın.
 
             ### iPhone (iOS) / Tarayıcıdan Kurulum (PWA)
