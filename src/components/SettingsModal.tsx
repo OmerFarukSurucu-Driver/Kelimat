@@ -419,13 +419,13 @@ export default function SettingsModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center sm:p-4 [@media(max-height:520px)]:p-0"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[var(--bg-elevated)] border border-[var(--border-strong)] max-w-lg w-full max-h-[92dvh] flex flex-col"
+        className="bg-[var(--bg-elevated)] border-t sm:border [@media(max-height:520px)]:border-x-0 border-[var(--border-strong)] max-w-lg w-full max-h-[92dvh] [@media(max-height:520px)]:max-h-[100dvh] flex flex-col px-safe"
       >
-        <div className="px-5 py-4 border-b-2 border-[var(--border-strong)] flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3 [@media(max-height:520px)]:py-2 border-b-2 border-[var(--border-strong)] flex items-center justify-between shrink-0">
           <span className="font-mono-swiss text-xs font-semibold uppercase tracking-widest flex items-center gap-2">
             <span className="inline-flex h-3">
               <span className="w-1.5 bg-[var(--accent)]" />
@@ -443,7 +443,7 @@ export default function SettingsModal({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-6">
+        <div className="p-4 sm:p-5 pb-[calc(1.25rem+var(--safe-bottom))] overflow-y-auto overscroll-contain space-y-6">
           {/* Account & Cloud Sync Section */}
           {userEmail && (
             <div className="p-4 border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">

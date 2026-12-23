@@ -1,4 +1,5 @@
 import type { PressSource, WordEntry } from '../types/kelimat';
+import { sanitizeEntryContexts } from './normalizeEntry';
 
 const OFFLINE_DB_NAME = 'kelimat_offline_v1';
 const OFFLINE_DB_VERSION = 1;
@@ -64,7 +65,22 @@ export async function loadOfflineSnapshot(userId: string): Promise<OfflineSnapsh
     return await new Promise<OfflineSnapshot | null>((resolve, reject) => {
       const tx = database.transaction('snapshots', 'readonly');
       const req = tx.objectStore('snapshots').get(userId);
-      req.onsuccess = () => resolve((req.result as OfflineSnapshot) || null);
+      req.onsuccess = () => {
+        const snap = (req.result as OfflineSnapshot) || null;
+        if (!snap) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          ...snap,
+          entries: Array.isArray(snap.entries)
+            ? snap.entries.map((e) => ({
+                ...e,
+                contexts: sanitizeEntryContexts(e.contexts),
+              }))
+            : [],
+        });
+      };
       req.onerror = () => reject(req.error);
     });
   } catch {

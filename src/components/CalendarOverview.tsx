@@ -205,7 +205,7 @@ export const CalendarOverview = React.memo(function CalendarOverview({
           return (
             <section
               key={mSpec.key}
-              className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 sm:p-6"
+              className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 sm:p-6"
             >
               <div className="flex items-baseline justify-between mb-5">
                 <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-[var(--text-primary)]">

@@ -79,6 +79,28 @@ export function isPredominantlyArabic(text = ''): boolean {
   return arabicCount >= latinCount;
 }
 
+export function sanitizeContextSource(rawSource: unknown): string {
+  const s = String(rawSource || 'Kaynak').replace(/\s*\(YZ\)\s*/g, '').trim();
+  if (/qas[iı]d|4\.\s*derece/i.test(s)) return 'Kelimat Çalışma Notu';
+  return s || 'Kaynak';
+}
+
+export function sanitizeEntryContexts(contexts: unknown): PressContext[] {
+  if (!Array.isArray(contexts)) return [];
+  return contexts
+    .filter((c: any) => c && typeof c.sentence === 'string' && c.sentence.trim())
+    .map((c: any, idx: number) => ({
+      ...c,
+      id: String(c.id || `ctx-${idx}`),
+      sentence: String(c.sentence).trim(),
+      source: sanitizeContextSource(c.source),
+      category: String(c.category || '').trim(),
+      date: String(c.date || '').trim(),
+      url: typeof c.url === 'string' ? c.url.trim() : '',
+      note: typeof c.note === 'string' ? c.note.trim() : '',
+    }));
+}
+
 /**
  * Normalizes any imported or bundled JSON entry into a strictly valid,
  * Mazi-canonical Kelimat WordEntry with a single clean typeTags layer (domainTags removed).
@@ -137,7 +159,7 @@ export function normalizeImportedEntry(raw: Record<string, any>, index = 0): Wor
         .map((c: any, cIdx: number) => ({
           id: String(c.id || `${entryId}-ctx-${cIdx}`),
           sentence: String(c.sentence).trim(),
-          source: String(c.source || 'Kaynak').trim(),
+          source: sanitizeContextSource(c.source),
           category: String(c.category || '').trim(),
           date: String(c.date || '').trim(),
           url: typeof c.url === 'string' ? c.url.trim() : '',
@@ -201,7 +223,7 @@ export function distributeEntriesOverPastDays(
   const total = entries.length;
   if (total === 0 || totalDays <= 0) return entries;
 
-  // Chronological order: curriculum qasid4-001..N first (oldest -> newest), then custom entries by createdAt
+  // Chronological order: initial seed entries first (oldest -> newest), then custom entries by createdAt
   const ordered = [...entries].sort((a, b) => {
     const qa = /^qasid4-(\d+)$/.exec(a.id);
     const qb = /^qasid4-(\d+)$/.exec(b.id);

@@ -102,7 +102,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = React.memo(
               aria-pressed={active}
               title={opt.native}
               className={`${
-                compact ? 'h-9 px-2 text-[11px]' : 'h-9 px-3 text-xs'
+                compact ? 'h-9 px-1.5 sm:px-2 text-[11px]' : 'h-9 px-3 text-xs'
               } font-mono-swiss font-semibold transition-colors ${
                 opt.id === 'ar' ? 'font-arabic-ui tracking-normal' : 'tracking-wider'
               } ${

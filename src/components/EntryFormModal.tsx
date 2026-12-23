@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ExternalLink,
   Image as ImageIcon,
   Info,
   Loader2,
@@ -20,7 +21,13 @@ import {
   type EnrichedPressContext,
 } from '../services/aiPressService';
 import type { PrepositionUsage, PressContext, PressSource, WordEntry } from '../types/kelimat';
-import { generateId, getTodayDateKey, stripHarakat } from '../utils/arabic';
+import {
+  buildMarkedSourceUrl,
+  generateId,
+  getTodayDateKey,
+  isRealArticleUrl,
+  stripHarakat,
+} from '../utils/arabic';
 import { compressImageToBlob } from '../utils/db';
 import { createInitialSRS } from '../utils/srs';
 import { useI18n } from '../i18n/I18nContext';
@@ -430,13 +437,13 @@ export default function EntryFormModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 flex items-end md:items-center justify-center md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/65 flex items-end md:items-center justify-center md:p-6 [@media(max-height:520px)]:p-0 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[var(--bg-elevated)] border-t md:border border-[var(--border-strong)] w-full md:max-w-2xl max-h-[94vh] flex flex-col"
+        className="bg-[var(--bg-elevated)] border-t md:border [@media(max-height:520px)]:border-x-0 border-[var(--border-strong)] w-full md:max-w-2xl max-h-[92dvh] md:max-h-[90dvh] [@media(max-height:520px)]:max-h-[100dvh] flex flex-col px-safe"
       >
-        <div className="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3 [@media(max-height:520px)]:py-2 border-b border-[var(--border-strong)] flex items-center justify-between shrink-0">
           <span className="font-mono-swiss text-xs font-semibold uppercase tracking-widest">
             {initialEntry ? t('formTitleEdit') : t('formTitleNew')}
           </span>
@@ -450,7 +457,7 @@ export default function EntryFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="p-5 overflow-y-auto space-y-5 flex-1">
+        <form onSubmit={handleSubmit} noValidate className="p-4 sm:p-5 pb-[calc(1.25rem+var(--safe-bottom))] overflow-y-auto overscroll-contain space-y-5 flex-1">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
@@ -760,33 +767,53 @@ export default function EntryFormModal({
                 </span>
               </div>
               <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
-                {contexts.map((ctx) => (
-                  <div
-                    key={ctx.id}
-                    className="p-2.5 bg-[var(--bg-surface)] flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] flex flex-wrap gap-2">
-                        <span className="font-semibold text-[var(--text-primary)]">
-                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
-                        </span>
-                        {ctx.category && <span>[{ctx.category}]</span>}
-                        {ctx.date && <span>{ctx.date}</span>}
-                      </div>
-                      <p dir="rtl" className="font-arabic text-base text-[var(--text-primary)] leading-relaxed">
-                        {ctx.sentence}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setContexts((prev) => prev.filter((c) => c.id !== ctx.id))}
-                      className="p-1 text-[var(--text-secondary)] hover:text-[var(--signal-red)] shrink-0"
-                      title={t('formRemoveContextTitle')}
+                {contexts.map((ctx) => {
+                  const cleanSource = ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim();
+                  const hasLink = isRealArticleUrl(ctx.url);
+                  const markedHref = hasLink
+                    ? buildMarkedSourceUrl(ctx.url!, ctx.sentence, word, forms)
+                    : '';
+                  return (
+                    <div
+                      key={ctx.id}
+                      className="p-2.5 bg-[var(--bg-surface)] flex items-start justify-between gap-3"
                     >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
+                          {hasLink ? (
+                            <a
+                              href={markedHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[var(--accent)]/10 border border-[var(--accent)]/40 hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] text-[var(--accent-text)] font-semibold transition-colors"
+                              title={t('detailOpenMarkedTitle')}
+                            >
+                              <span>{cleanSource || t('detailSourceLink')}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {cleanSource}
+                            </span>
+                          )}
+                          {ctx.category && <span>[{ctx.category}]</span>}
+                          {ctx.date && <span>{ctx.date}</span>}
+                        </div>
+                        <p dir="rtl" className="font-arabic text-base text-[var(--text-primary)] leading-relaxed">
+                          {ctx.sentence}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setContexts((prev) => prev.filter((c) => c.id !== ctx.id))}
+                        className="p-1 text-[var(--text-secondary)] hover:text-[var(--signal-red)] shrink-0"
+                        title={t('formRemoveContextTitle')}
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

@@ -1,6 +1,6 @@
 # KELİMAT (كلمات)
 
-**Arapça–Türkçe kelime, mazi/kök/harf-i cer analizi, canlı basın bağlamı ve aralıklı tekrar (SRS) çalışma uygulaması.**
+**Arapça–Türkçe kelime, mazi/kök/harf-i cer tahlili, etkileşimli kelime ağı ve aralıklı tekrar çalışma uygulaması.**
 
 Zürih Swiss Modernizmi ile klasik Arapça sözlük tipografisini (`Amiri` + `Space Grotesk` + `IBM Plex Sans`) birleştiren, hem **Web / PWA** hem de **Android (Capacitor)** olarak çalışan yerel-öncelikli çalışma aracı.
 
@@ -8,9 +8,9 @@ Zürih Swiss Modernizmi ile klasik Arapça sözlük tipografisini (`Amiri` + `Sp
 
 - **Günlük Arşiv & Takvim Kuşbakışı:** 5 haftalık (35 gün) dengeli günlük akış, gün başına ilk 3 kayıt + aşağı okla genişletme ve kelime yoğunluğuna göre Elektrik Mavisi opaklık haritalı takvim görünümü.
 - **Sözlükbilim & YZ Analizi:** Girilen herhangi bir çekimi (muzari, emir, masdar) 3. tekil eril harekeli **Mazi** esasına göre normalleştirir; Arapça kök (`جذر`), tam çekim ve harf-i cer kullanım anlamlarını çıkarır.
-- **Canlı Arap Basını & Kitap Bağlamı:** Güncel Arapça gazetelerin (El-Cezire, Şarku'l-Evsat, BBC Arabic, El-Arabi el-Cedid vb.) makale gövdelerinden hedef kelimenin geçtiği gerçek cümleleri çeker; dua/nezaket ve mesel ifadeleri için edebiyat, hikâye/hitabet ve Fusha diyalog örnekleri sunar.
-- **İşaretli Okuma:** Kaynak bağlantılarında ve uygulama içi okuyucuda hedef kelimeyi/cümleyi otomatik işaretler.
-- **Aralıklı Tekrar (Anki SM-2):** Bağlam ipuçlu (cloze) çift yönlü tekrar oturumları (`AR → TR`, `TR → AR`), görsel ve ses desteği.
+- **Etkileşimli Kelime Ağı:** Kök, eş anlam, zıt anlam ve harf-i cer ilişkilerini tam ekran Swiss kart yerleşimiyle görselleştirir.
+- **Bağlam & Örnek Cümleler:** Her kelime için güncel basın ve edebiyat üslubunda harekeli Fusha örnek cümleler üretir; manuel eklenen makale bağlantılarında hedef kelimeyi sayfada otomatik işaretler.
+- **Aralıklı Tekrar (Kelimat SRS):** Bağlam ipuçlu (cloze) çift yönlü tekrar oturumları (`AR → TR`, `TR → AR`), sakin tekrar daveti, görsel ve ses desteği.
 - **Kişisel Medya & Yerel Depolama:** Tüm veriler tarayıcı/cihaz içindeki IndexedDB'de saklanır; JSON dışa/içe aktarma ile tam yedeklenebilir.
 
 ## Kurulum ve Çalıştırma

@@ -176,53 +176,62 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       </div>
 
       {/* Whisper-quiet Top Right Controls */}
-      <header className="w-full px-4 sm:px-6 h-14 flex items-center justify-end gap-2">
-        <LanguageSwitcher compact />
-        <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-elevated)]">
-          {getSupabaseConfig().source !== 'env' && (
+      <header className="w-full px-safe">
+        <div className="px-4 sm:px-6 h-14 [@media(max-height:520px)]:h-11 flex items-center justify-end gap-2">
+          <LanguageSwitcher compact />
+          <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-elevated)]">
+            {getSupabaseConfig().source !== 'env' && (
+              <button
+                type="button"
+                onClick={() => setShowConfigPanel((v) => !v)}
+                className={`h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                  showConfigPanel
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
+                }`}
+                title={t('authServerTitle')}
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t('authServerBtn')}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowConfigPanel((v) => !v)}
-              className={`h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                showConfigPanel
-                  ? 'bg-[var(--accent)] text-white'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
-              }`}
-              title={t('authServerTitle')}
+              onClick={onToggleDarkMode}
+              className="h-9 w-9 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
+              title={darkMode ? t('themeLight') : t('themeDark')}
+              aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
             >
-              <Settings2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t('authServerBtn')}</span>
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            className="h-9 w-9 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
-            title={darkMode ? t('themeLight') : t('themeDark')}
-            aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
-          >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          </div>
         </div>
       </header>
 
       {/* Main Centered Gallery Auth Stage — Pure Quiet Authority */}
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pb-14 pt-2">
-        <div className="max-w-[430px] w-full space-y-8">
-          <div className="flex flex-col items-center text-center group">
-            <div className="p-4 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-              <KuficLogo variant="interactive" size={112} label={t('brandLogoLabel')} />
+      <main className="flex-1 flex items-center justify-center px-safe">
+        <div className="max-w-[430px] w-full px-4 sm:px-6 pb-14 [@media(max-height:520px)]:pb-6 pt-2 space-y-8 [@media(max-height:520px)]:space-y-4">
+          <div className="flex flex-col [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:justify-center [@media(max-height:520px)]:gap-4 items-center text-center group">
+            <div className="p-4 [@media(max-height:520px)]:p-2 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+              <KuficLogo
+                variant="interactive"
+                size={112}
+                className="w-28 h-28 [@media(max-height:520px)]:w-14 [@media(max-height:520px)]:h-14"
+                label={t('brandLogoLabel')}
+              />
             </div>
-            <h1
-              className={`mt-5 font-bold text-[var(--text-primary)] ${
-                lang === 'ar'
-                  ? 'font-arabic text-3xl sm:text-4xl'
-                  : 'font-display text-xl sm:text-2xl tracking-[0.2em] ps-[0.2em]'
-              }`}
-            >
-              {t('brandWordmark')}
-            </h1>
-            <div className="mt-2.5 w-10 h-[2px] bg-[var(--signal-red)]" />
+            <div className="flex flex-col items-center">
+              <h1
+                className={`mt-5 [@media(max-height:520px)]:mt-0 font-bold text-[var(--text-primary)] ${
+                  lang === 'ar'
+                    ? 'font-arabic text-3xl sm:text-4xl [@media(max-height:520px)]:text-2xl'
+                    : 'font-display text-xl sm:text-2xl tracking-[0.2em] ps-[0.2em]'
+                }`}
+              >
+                {t('brandWordmark')}
+              </h1>
+              <div className="mt-2.5 [@media(max-height:520px)]:mt-1.5 w-10 h-[2px] bg-[var(--signal-red)]" />
+            </div>
           </div>
 
           <div>

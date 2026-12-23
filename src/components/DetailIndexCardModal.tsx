@@ -86,7 +86,7 @@ export default function DetailIndexCardModal({
         typeTags: hintTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
-        forceRefresh: !onlyContexts,
+        forceRefresh: true,
         uiLang: lang,
       });
 
@@ -233,32 +233,16 @@ export default function DetailIndexCardModal({
     showToast(t('detailToastContextDeleted'));
   };
 
-  const buildPressUrl = (source: PressSource) => {
-    const cleanQuery = entry.word
-      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-      .replace(/\s+(بـ|لـ)\s*$/u, '')
-      .trim();
-    const encoded = encodeURIComponent(cleanQuery);
-
-    if (source.type === 'youglish') {
-      return `https://youglish.com/pronounce/${encoded}/arabic`;
-    }
-    if (source.type === 'reverso') {
-      return `https://context.reverso.net/translation/arabic-english/${encoded}`;
-    }
-    return `https://www.google.com/search?q=site:${source.domain}+%22${encoded}%22`;
-  };
-
   const allTags = entry.typeTags || [];
 
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 bg-black/55 flex items-end md:items-center justify-center md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-40 bg-black/55 flex items-end md:items-center justify-center md:p-6 [@media(max-height:520px)]:p-0 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[var(--bg-elevated)] border-t md:border border-[var(--border-strong)] w-full md:max-w-3xl max-h-[94vh] md:max-h-[90vh] flex flex-col overflow-hidden"
+        className="bg-[var(--bg-elevated)] border-t md:border [@media(max-height:520px)]:border-x-0 border-[var(--border-strong)] w-full md:max-w-3xl max-h-[92dvh] md:max-h-[90dvh] [@media(max-height:520px)]:max-h-[100dvh] flex flex-col overflow-hidden"
       >
         {/* Top Swiss Structural Bar */}
         <div className="h-[3px] w-full flex shrink-0">
@@ -266,21 +250,23 @@ export default function DetailIndexCardModal({
           <div className="w-[16%] bg-[var(--signal-red)]" />
         </div>
 
-        {/* CELL 1: MONUMENTAL LEXICON HEADER PLATE */}
-        <div className="px-5 sm:px-7 py-5 border-b border-[var(--border-strong)] bg-[var(--bg-elevated)] flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 font-mono-swiss text-[11px] text-[var(--text-muted)]">
+        {/* SLIM PINNED ACTION TOOLBAR (keeps full vertical space in landscape) */}
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] shrink-0 px-safe">
+          <div className="px-4 sm:px-7 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 font-mono-swiss text-[11px] text-[var(--text-muted)]">
               <span>{entry.dateKey}</span>
               <span>/</span>
-              <span>SRS: {getSRSStatusLabel(entry.srs?.status, lang)}</span>
+              <span>
+                {t('detailReviewStatusPrefix')}: {getSRSStatusLabel(entry.srs?.status, lang)}
+              </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 ms-auto">
               <button
                 type="button"
                 onClick={() => handleAutoEnrichDetail(false)}
                 disabled={aiBusy}
-                className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                className="px-2.5 sm:px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                 title={t('detailAnalyzeTitle')}
               >
                 {aiBusy ? (
@@ -305,12 +291,12 @@ export default function DetailIndexCardModal({
               <button
                 type="button"
                 onClick={onEdit}
-                className="px-3 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium transition-colors"
+                className="px-2.5 sm:px-3 h-8 flex items-center justify-center gap-1.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--border-strong)] text-[var(--text-primary)] text-xs font-medium transition-colors"
                 title={t('detailEditTitle')}
                 aria-label={t('detailEditTitle')}
               >
                 <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>{t('detailEdit')}</span>
+                <span className="hidden sm:inline">{t('detailEdit')}</span>
               </button>
               <button
                 type="button"
@@ -324,7 +310,7 @@ export default function DetailIndexCardModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 w-8 flex items-center justify-center bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ms-1 transition-opacity"
+                className="h-8 w-8 flex items-center justify-center bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:opacity-85 ms-0.5 sm:ms-1 transition-opacity"
                 title={t('detailCloseTitle')}
                 aria-label={t('detailCloseTitle')}
               >
@@ -332,44 +318,46 @@ export default function DetailIndexCardModal({
               </button>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-end justify-between gap-4 pt-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(entry.audioBlob || entry.audioUrl) && (
-                <AudioPlayer blob={entry.audioBlob} src={entry.audioUrl} />
-              )}
-              {allTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] font-medium"
-                >
-                  {tTag(tag)}
-                </span>
-              ))}
-            </div>
-            <h2
-              dir="rtl"
-              className="font-arabic text-4xl sm:text-[44px] font-bold text-[var(--text-primary)] ms-auto leading-[1.6]"
-            >
-              {entry.word}
-            </h2>
-          </div>
-
-          {aiInfo && (
-            <div
-              className={`p-3 border-s-[3px] text-xs text-[var(--text-primary)] ${
-                aiIsWarning
-                  ? 'border-[var(--signal-red)] bg-[var(--signal-red-soft)]'
-                  : 'border-[var(--accent)] bg-[var(--bg-app)]'
-              }`}
-            >
-              {aiInfo}
-            </div>
-          )}
         </div>
 
-        {/* SCROLLABLE BODY */}
-        <div className="overflow-y-auto flex-1 divide-y divide-[var(--border-strong)]">
+        {/* SCROLLABLE BODY (includes monumental headword plate so landscape viewports scroll smoothly) */}
+        <div className="overflow-y-auto overscroll-contain pb-safe px-safe flex-1 divide-y divide-[var(--border-strong)]">
+          {/* CELL 1: MONUMENTAL LEXICON HEADER PLATE */}
+          <div className="px-4 sm:px-7 py-4 sm:py-5 [@media(max-height:520px)]:py-3 bg-[var(--bg-elevated)] flex flex-col gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(entry.audioBlob || entry.audioUrl) && (
+                  <AudioPlayer blob={entry.audioBlob} src={entry.audioUrl} />
+                )}
+                {allTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] font-medium"
+                  >
+                    {tTag(tag)}
+                  </span>
+                ))}
+              </div>
+              <h2
+                dir="rtl"
+                className="font-arabic text-3xl sm:text-[44px] [@media(max-height:520px)]:text-3xl font-bold text-[var(--text-primary)] ms-auto leading-[1.55] break-words max-w-full"
+              >
+                {entry.word}
+              </h2>
+            </div>
+
+            {aiInfo && (
+              <div
+                className={`p-3 border-s-[3px] text-xs text-[var(--text-primary)] ${
+                  aiIsWarning
+                    ? 'border-[var(--signal-red)] bg-[var(--signal-red-soft)]'
+                    : 'border-[var(--accent)] bg-[var(--bg-app)]'
+                }`}
+              >
+                {aiInfo}
+              </div>
+            )}
+          </div>
           {/* CELL 2: MIDDLE 2-COLUMN CELL */}
           <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-[var(--border-subtle)]">
             {/* Meaning, Nuance, Morphology */}
@@ -596,26 +584,6 @@ export default function DetailIndexCardModal({
               </div>
             </div>
 
-            <div className="mb-5 p-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-              <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
-                {t('detailSearchPressOneClick')}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {pressSources.map((src) => (
-                  <a
-                    key={src.id}
-                    href={buildPressUrl(src)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors"
-                  >
-                    <span>{src.name}</span>
-                    <ExternalLink className="w-3 h-3 text-[var(--text-secondary)]" strokeWidth={1.5} aria-hidden="true" />
-                  </a>
-                ))}
-              </div>
-            </div>
-
             {showAddCtx && (
               <form
                 onSubmit={handleAddContext}
@@ -702,6 +670,16 @@ export default function DetailIndexCardModal({
                     entry.word,
                     entry.morphology?.forms || ''
                   );
+                  const cleanSourceName = ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim();
+                  const hasSourceLink = isRealArticleUrl(ctx.url);
+                  const markedUrl = hasSourceLink
+                    ? buildMarkedSourceUrl(
+                        ctx.url!,
+                        ctx.sentence,
+                        entry.word,
+                        entry.morphology?.forms || ''
+                      )
+                    : '';
                   return (
                     <div key={ctx.id} className="py-4 group">
                       <div className="flex items-center justify-between gap-2 mb-2">
@@ -711,14 +689,27 @@ export default function DetailIndexCardModal({
                               {ctx.category}
                             </span>
                           )}
-                          <span className="font-semibold text-[var(--text-primary)]">
-                            {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}
-                          </span>
+                          {hasSourceLink ? (
+                            <a
+                              href={markedUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[var(--accent)]/10 border border-[var(--accent)]/40 hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] text-[var(--accent-text)] font-semibold transition-colors"
+                              title={t('detailOpenMarkedTitle')}
+                            >
+                              <span>{cleanSourceName || t('detailSourceLink')}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {cleanSourceName}
+                            </span>
+                          )}
                           {ctx.source.includes('(YZ)') || /^Fusha\s/i.test(ctx.source) ? (
                             <span className="px-1.5 py-0.5 border border-[var(--accent)] text-[var(--accent-text)] uppercase text-[10px] font-semibold">
                               FUSHA
                             </span>
-                          ) : !ctx.url &&
+                          ) : !hasSourceLink &&
                             /(Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Literature|Book)/i.test(
                               ctx.source
                             ) ? (
@@ -727,47 +718,22 @@ export default function DetailIndexCardModal({
                             </span>
                           ) : null}
                           {ctx.date && <span>• {ctx.date}</span>}
-                          {isRealArticleUrl(ctx.url) && (
-                            <div className="inline-flex items-center gap-1.5">
-                              {hasArticleReaderBackend() && (
-                                <button
-                                  type="button"
-                                  onClick={() => setReaderCtx(ctx)}
-                                  className="px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
-                                  title={t('detailReadMarkedTitle')}
-                                >
-                                  <BookOpen className="w-3 h-3" aria-hidden="true" />
-                                  {t('detailReadMarked')}
-                                </button>
-                              )}
-                              <a
-                                href={buildMarkedSourceUrl(
-                                  ctx.url!,
-                                  ctx.sentence,
-                                  entry.word,
-                                  entry.morphology?.forms || ''
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={
-                                  hasArticleReaderBackend()
-                                    ? 'text-[var(--accent-text)] hover:underline inline-flex items-center gap-0.5'
-                                    : 'px-1.5 py-0.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors'
-                                }
-                                title={t('detailOpenMarkedTitle')}
-                              >
-                                {hasArticleReaderBackend()
-                                  ? t('detailSourceLink')
-                                  : t('detailOpenMarkedExt')}
-                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              </a>
-                            </div>
+                          {hasSourceLink && hasArticleReaderBackend() && (
+                            <button
+                              type="button"
+                              onClick={() => setReaderCtx(ctx)}
+                              className="px-1.5 py-0.5 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[10px] font-mono-swiss uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
+                              title={t('detailReadMarkedTitle')}
+                            >
+                              <BookOpen className="w-3 h-3" aria-hidden="true" />
+                              {t('detailReadMarked')}
+                            </button>
                           )}
                         </div>
                         <button
                           type="button"
                           onClick={() => handleDeleteContext(ctx.id)}
-                          className="opacity-0 group-hover:opacity-100 text-[var(--text-secondary)] hover:text-[var(--signal-red)] p-1 transition-opacity"
+                          className="opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 text-[var(--text-secondary)] hover:text-[var(--signal-red)] p-1.5 transition-opacity shrink-0"
                           title={t('detailDeleteContextTitle')}
                           aria-label={t('detailDeleteContextTitle')}
                         >

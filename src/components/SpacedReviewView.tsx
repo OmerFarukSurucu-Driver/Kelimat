@@ -5,7 +5,7 @@ import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
 import { highlightArabicSentence, maskArabicSentence } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import {
-  ANKI_LEARN_AHEAD_MS,
+  SRS_LEARN_AHEAD_MS,
   calculateNextSRS,
   formatRelativeTime,
   getPreviewIntervals,
@@ -14,7 +14,7 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
 
-interface AnkiReviewViewProps {
+interface SpacedReviewViewProps {
   entries: WordEntry[];
   dueStats: DueStats;
   dailyNewLimit: number;
@@ -40,14 +40,14 @@ function getCardBucket(entry: WordEntry): CardBucket {
 }
 
 /**
- * Real Anki v3 Priority Card Selector:
+ * Kelimat Priority Card Selector:
  * 1. Intraday learning / relearning cards whose timer has elapsed (nextReview <= now), earliest first.
  * 2. Graduated review cards due now (oldest overdue first).
  * 3. New cards remaining in today's session.
- * 4. Anki Learn-Ahead (20 min window): if only learning cards remain waiting <= 20 min,
+ * 4. Learn-Ahead (20 min window): if only learning cards remain waiting <= 20 min,
  *    allow immediate review so the session finishes cleanly without dead waits.
  */
-function pickNextAnkiCard(
+function pickNextReviewCard(
   cards: WordEntry[],
   now: number,
   isCustomCram: boolean
@@ -64,7 +64,7 @@ function pickNextAnkiCard(
     if (srs.status === 'learning' || srs.status === 'relearning') {
       if (srs.nextReview <= now) {
         learningDueNow.push(c);
-      } else if (srs.nextReview <= now + ANKI_LEARN_AHEAD_MS) {
+      } else if (srs.nextReview <= now + SRS_LEARN_AHEAD_MS) {
         learningAhead.push(c);
       }
     } else if (srs.status === 'review') {
@@ -100,7 +100,7 @@ function pickNextAnkiCard(
 
 const DAILY_LIMIT_VALUES = [10, 20, 30, 50, 0] as const;
 
-export default function AnkiReviewView({
+export default function SpacedReviewView({
   entries,
   dueStats,
   dailyNewLimit,
@@ -109,7 +109,7 @@ export default function AnkiReviewView({
   onToggleReminder,
   onUpdateEntry,
   onOpenLightbox,
-}: AnkiReviewViewProps) {
+}: SpacedReviewViewProps) {
   const { t, tTag, lang } = useI18n();
   const [scope, setScope] = useState<'due' | 'tag' | 'last7'>('due');
   const [scopeTag, setScopeTag] = useState('Fiil');
@@ -134,7 +134,7 @@ export default function AnkiReviewView({
     }
   }, [availableTags, scopeTag]);
 
-  // Active Anki study session state
+  // Active spaced-repetition study session state
   const [sessionCards, setSessionCards] = useState<WordEntry[] | null>(null);
   const [sessionIsCustomCram, setSessionIsCustomCram] = useState(false);
   const [flipped, setFlipped] = useState(false);
@@ -165,7 +165,7 @@ export default function AnkiReviewView({
       for (const e of entries) {
         const srs = normalizeSRS(e.srs);
         if (srs.status === 'learning' || srs.status === 'relearning') {
-          if (srs.nextReview <= now + ANKI_LEARN_AHEAD_MS) {
+          if (srs.nextReview <= now + SRS_LEARN_AHEAD_MS) {
             learningList.push({ ...e, srs });
           }
         } else if (srs.status === 'review') {
@@ -179,7 +179,7 @@ export default function AnkiReviewView({
 
       learningList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
       reviewList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
-      // Oldest added new cards first (classic Anki "order added" queue), capped by today's remaining quota
+      // Oldest added new cards first, capped by today's remaining quota
       newList.sort((a, b) => a.createdAt - b.createdAt);
       const allowedNew = newList.slice(0, dueStats.newCount);
 
@@ -204,14 +204,14 @@ export default function AnkiReviewView({
   };
 
   const activePick = useMemo(
-    () => (sessionCards ? pickNextAnkiCard(sessionCards, nowTick, sessionIsCustomCram) : null),
+    () => (sessionCards ? pickNextReviewCard(sessionCards, nowTick, sessionIsCustomCram) : null),
     [sessionCards, nowTick, sessionIsCustomCram]
   );
 
   const currentCard = activePick?.card ?? null;
   const isLearnAhead = activePick?.isLearnAhead ?? false;
 
-  // Anki's classic 3-bucket live remaining counters
+  // 3-bucket live remaining counters (New / Learning / Review)
   const sessionBucketCounts = useMemo(() => {
     let newRem = 0;
     let learningRem = 0;
@@ -242,7 +242,7 @@ export default function AnkiReviewView({
       // Does this card stay in the active session (intraday learning/relearning) or graduate out?
       const staysInSession =
         (nextSRS.status === 'learning' || nextSRS.status === 'relearning') &&
-        nextSRS.nextReview <= now + ANKI_LEARN_AHEAD_MS;
+        nextSRS.nextReview <= now + SRS_LEARN_AHEAD_MS;
 
       setFlipped(false);
       setShowClozeHint(false);
@@ -328,7 +328,7 @@ export default function AnkiReviewView({
   if (sessionCards === null) {
     return (
       <div className="max-w-2xl mx-auto">
-        <div className="pb-6 mb-8 border-b border-[var(--border-strong)]">
+        <div className="pb-4 mb-5 sm:pb-6 sm:mb-8 border-b border-[var(--border-strong)]">
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
             {t('reviewTitle')}
           </h1>
@@ -336,11 +336,11 @@ export default function AnkiReviewView({
 
         <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse border-b border-[var(--border-subtle)]">
-            <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">
+            <div className="p-3 sm:p-5 text-center">
+              <div className="text-[11px] sm:text-xs font-medium text-[var(--text-secondary)]">
                 {t('reviewNewToday')}
               </div>
-              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--accent-text)] mt-1">
+              <div className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[var(--accent-text)] mt-1">
                 {String(dueStats.newCount).padStart(2, '0')}
               </div>
               {dueStats.totalNewCount > dueStats.newCount && (
@@ -349,22 +349,22 @@ export default function AnkiReviewView({
                 </div>
               )}
             </div>
-            <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">
+            <div className="p-3 sm:p-5 text-center">
+              <div className="text-[11px] sm:text-xs font-medium text-[var(--text-secondary)]">
                 {t('reviewLearning')}
               </div>
-              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--signal-red)] mt-1">
+              <div className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[var(--signal-red)] mt-1">
                 {String(dueStats.learningCount).padStart(2, '0')}
               </div>
               <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mt-1">
                 {t('reviewLearningSteps')}
               </div>
             </div>
-            <div className="p-5 text-center">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">
+            <div className="p-3 sm:p-5 text-center">
+              <div className="text-[11px] sm:text-xs font-medium text-[var(--text-secondary)]">
                 {t('reviewDue')}
               </div>
-              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] mt-1">
+              <div className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] mt-1">
                 {String(dueStats.reviewCount).padStart(2, '0')}
               </div>
               {dueStats.totalDue === 0 && dueStats.nextDueAt && (
@@ -375,7 +375,7 @@ export default function AnkiReviewView({
             </div>
           </div>
 
-          <div className="p-6 space-y-6">
+          <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
             <div>
               <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
                 {t('reviewScope')}
@@ -563,7 +563,7 @@ export default function AnkiReviewView({
 
   return (
     <div className="max-w-2xl mx-auto">
-      {/* Classic Anki 3-Color Live Queue Header + Undo */}
+      {/* 3-Color Live Queue Header + Undo */}
       <div className="flex items-center justify-between mb-4 font-mono-swiss text-xs gap-2">
         <div className="flex items-center gap-3">
           <button
@@ -587,7 +587,7 @@ export default function AnkiReviewView({
           )}
         </div>
 
-        {/* Anki's signature 3 numbers: Blue (New) • Red (Learning) • Ink (Review) */}
+        {/* 3-bucket counters: Blue (New) • Red (Learning) • Ink (Review) */}
         <div className="flex items-center gap-3">
           <span
             title={t('reviewBucketNewTitle')}
@@ -621,8 +621,8 @@ export default function AnkiReviewView({
       </div>
 
       <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-        <div className="p-9 sm:p-12 text-center border-b border-[var(--border-subtle)]">
-          <div className="flex flex-wrap items-center justify-center gap-1.5 mb-6">
+        <div className="p-5 sm:p-12 [@media(max-height:520px)]:py-4 [@media(max-height:520px)]:px-6 text-center border-b border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 mb-5 sm:mb-6 [@media(max-height:520px)]:mb-2.5">
             {isLearnAhead && (
               <span className="inline-flex items-center gap-1 font-mono-swiss text-[10px] uppercase px-2 py-0.5 border border-[var(--signal-red)] text-[var(--signal-red)]">
                 <Clock className="w-3 h-3" aria-hidden="true" />
@@ -640,11 +640,11 @@ export default function AnkiReviewView({
           </div>
 
           {direction === 'ar-tr' ? (
-            <div dir="rtl" className="font-arabic text-5xl sm:text-6xl font-bold text-[var(--text-primary)] mb-4">
+            <div dir="rtl" className="font-arabic text-3xl sm:text-6xl [@media(max-height:520px)]:text-4xl font-bold text-[var(--text-primary)] mb-4 [@media(max-height:520px)]:mb-2 break-words leading-[1.55]">
               {currentCard.word}
             </div>
           ) : (
-            <div className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mb-4">
+            <div className="font-display text-xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold text-[var(--text-primary)] mb-4 [@media(max-height:520px)]:mb-2 break-words">
               {currentCard.meaning}
             </div>
           )}
@@ -686,14 +686,14 @@ export default function AnkiReviewView({
 
         {flipped ? (
           <div>
-            <div className="p-6 sm:p-8 bg-[var(--bg-surface)]/50 space-y-5">
+            <div className="p-4 sm:p-8 bg-[var(--bg-surface)]/50 space-y-5">
               <div className="text-center">
                 {direction === 'ar-tr' ? (
-                  <div className="text-xl font-bold text-[var(--text-primary)]">
+                  <div className="text-lg sm:text-xl font-bold text-[var(--text-primary)] break-words">
                     {currentCard.meaning}
                   </div>
                 ) : (
-                  <div dir="rtl" className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
+                  <div dir="rtl" className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)] break-words leading-[1.55]">
                     {currentCard.word}
                   </div>
                 )}
@@ -828,12 +828,12 @@ export default function AnkiReviewView({
               )}
             </div>
 
-            <div className="grid grid-cols-4 divide-x divide-[var(--border-strong)] rtl:divide-x-reverse border-t-2 border-[var(--border-strong)]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 border-t-2 border-[var(--border-strong)]">
               <button
                 type="button"
                 disabled={ratingBusy}
                 onClick={() => handleRate('again')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--signal-red)] hover:text-white disabled:opacity-50 transition-colors group text-center"
+                className="py-4 [@media(max-height:520px)]:py-2.5 px-2 min-h-[62px] [@media(max-height:520px)]:min-h-[48px] border-e border-b sm:border-b-0 border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--signal-red)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--signal-red)] group-hover:text-white font-semibold">
                   {intervals.again}
@@ -844,7 +844,7 @@ export default function AnkiReviewView({
                 type="button"
                 disabled={ratingBusy}
                 onClick={() => handleRate('hard')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] disabled:opacity-50 transition-colors group text-center"
+                className="py-4 [@media(max-height:520px)]:py-2.5 px-2 min-h-[62px] [@media(max-height:520px)]:min-h-[48px] border-b sm:border-b-0 sm:border-e border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-on-ink)] font-semibold">
                   {intervals.hard}
@@ -855,7 +855,7 @@ export default function AnkiReviewView({
                 type="button"
                 disabled={ratingBusy}
                 onClick={() => handleRate('good')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
+                className="py-4 [@media(max-height:520px)]:py-2.5 px-2 min-h-[62px] [@media(max-height:520px)]:min-h-[48px] border-e border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.good}
@@ -866,7 +866,7 @@ export default function AnkiReviewView({
                 type="button"
                 disabled={ratingBusy}
                 onClick={() => handleRate('easy')}
-                className="py-4 px-2 min-h-[60px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
+                className="py-4 [@media(max-height:520px)]:py-2.5 px-2 min-h-[62px] [@media(max-height:520px)]:min-h-[48px] bg-[var(--bg-elevated)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors group text-center"
               >
                 <div className="font-mono-swiss text-[11px] text-[var(--accent-text)] group-hover:text-white font-semibold">
                   {intervals.easy}
@@ -876,11 +876,11 @@ export default function AnkiReviewView({
             </div>
           </div>
         ) : (
-          <div className="p-4 bg-[var(--bg-surface)]">
+          <div className="p-4 [@media(max-height:520px)]:p-3 bg-[var(--bg-surface)]">
             <button
               type="button"
               onClick={() => setFlipped(true)}
-              className="w-full py-3.5 min-h-[48px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold uppercase tracking-widest transition-colors"
+              className="w-full py-3.5 [@media(max-height:520px)]:py-2.5 min-h-[48px] [@media(max-height:520px)]:min-h-[42px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold uppercase tracking-widest transition-colors"
             >
               {t('reviewShowAnswer')}
             </button>

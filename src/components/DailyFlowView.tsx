@@ -48,7 +48,7 @@ export const WordListRow = React.memo(function WordListRow({
     >
       {/* Meaning, Subtle Tags & Meta */}
       <div className="order-2 sm:order-1 flex-1 min-w-0">
-        <div className="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug truncate">
+        <div className="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug line-clamp-2 sm:truncate">
           {entry.meaning}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -96,8 +96,8 @@ export const WordListRow = React.memo(function WordListRow({
       </div>
 
       {/* Classical Editorial Arabic Word, Optional Swiss Thumbnail & Action Controls */}
-      <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-3 shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-2.5 sm:gap-3 min-w-0 w-full sm:w-auto sm:shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
           {hasPhoto && (
             <BlobImage
               blob={entry.imageBlob}
@@ -108,12 +108,12 @@ export const WordListRow = React.memo(function WordListRow({
           )}
           <span
             dir="rtl"
-            className="font-arabic text-2xl sm:text-[26px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors"
+            className="font-arabic text-[22px] sm:text-[26px] font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] leading-[1.6] break-words min-w-0 transition-colors"
           >
             {entry.word}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           {onEdit && (
             <button
               type="button"
@@ -257,7 +257,7 @@ export const DailyFlowView = React.memo(function DailyFlowView({
   return (
     <div>
       {/* Editorial Workspace Header + View Mode Switch */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-8 border-b border-[var(--border-strong)]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 mb-5 sm:pb-6 sm:mb-8 border-b border-[var(--border-strong)]">
         <div>
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
             {viewMode === 'calendar' ? t('calendarTitle') : t('dailyArchiveTitle')}
@@ -267,7 +267,7 @@ export const DailyFlowView = React.memo(function DailyFlowView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 self-start sm:self-auto">
           {viewMode === 'list' && !hasActiveSearch && expandableDays.length > 0 && (
             <button
               type="button"

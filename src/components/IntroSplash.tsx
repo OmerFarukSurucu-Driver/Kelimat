@@ -63,22 +63,22 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
       </div>
 
       {/* Center Monumental Square Kufic Frame */}
-      <div className="flex flex-col items-center gap-7 px-6">
-        <div className="p-7 sm:p-10 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+      <div className="flex flex-col items-center gap-7 [@media(max-height:520px)]:gap-3 px-6">
+        <div className="p-7 sm:p-10 [@media(max-height:520px)]:p-4 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
           <KuficLogo
             variant="intro"
             size={220}
-            className="w-44 h-44 sm:w-56 sm:h-56"
+            className="w-44 h-44 sm:w-56 sm:h-56 [@media(max-height:520px)]:w-28 [@media(max-height:520px)]:h-28"
             label={t('introLogoLabel')}
           />
         </div>
 
-        <div className="intro-wordmark-animate flex flex-col items-center gap-2">
+        <div className="intro-wordmark-animate flex flex-col items-center gap-2 [@media(max-height:520px)]:gap-1">
           <div
             className={
               lang === 'ar'
-                ? 'font-arabic text-4xl sm:text-5xl font-bold text-[var(--text-primary)] leading-none'
-                : 'font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[var(--text-primary)] pl-[0.22em]'
+                ? 'font-arabic text-4xl sm:text-5xl [@media(max-height:520px)]:text-3xl font-bold text-[var(--text-primary)] leading-none'
+                : 'font-display text-2xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold tracking-[0.22em] text-[var(--text-primary)] pl-[0.22em]'
             }
           >
             {t('brandWordmark')}
@@ -88,7 +88,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ onDone }) => {
       </div>
 
       {/* Quiet bottom skip hint */}
-      <div className="fixed bottom-6 font-mono-swiss text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
+      <div className="fixed bottom-6 [@media(max-height:520px)]:bottom-2.5 font-mono-swiss text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
         {t('introSkipHint')}
       </div>
     </div>

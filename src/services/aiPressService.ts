@@ -6,6 +6,7 @@ import {
   stripHarakat,
 } from '../utils/arabic';
 import {
+  buildFreshContextsPrompt,
   buildStrictPressQueries,
   buildUnifiedLexiconPrompt,
   classifyArabicEntry,
@@ -75,13 +76,16 @@ const CLIENT_QUOTA_STORAGE = 'kelimat_client_ai_quota_v1';
 const DAILY_AI_WORD_LIMIT = 100;
 
 export const GEMINI_MODEL_OPTIONS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Önerilen — En Yüksek Doğruluk)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Hızlı & Ekonomik)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Hızlı & Yüksek Kota)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Standart)' },
 ] as const;
 
-const CLIENT_MODELS_CACHE_STORAGE = 'kelimat_client_flash_models_v1';
-const CLIENT_WORKING_MODEL_STORAGE = 'kelimat_client_working_model_v1';
+const CLIENT_MODELS_CACHE_STORAGE = 'kelimat_client_flash_models_v3';
+const CLIENT_WORKING_MODEL_STORAGE = 'kelimat_client_working_model_v3';
 const CLIENT_DISCOVERY_TTL_MS = 24 * 60 * 60 * 1000;
+const CLIENT_ZERO_QUOTA_TTL_MS = 60 * 60 * 1000;
+const confirmedClientAiStudioKeys = new Set<string>();
+const clientZeroQuotaCache = new Map<string, number>();
 
 function isRetiredOrUnsupportedClientFlash(modelName: string): boolean {
   const m = modelName.toLowerCase();
@@ -93,22 +97,22 @@ function isRetiredOrUnsupportedClientFlash(modelName: string): boolean {
 }
 
 function compareClientFlashModels(a: string, b: string): number {
-  const parse = (name: string) => {
-    const m = name.toLowerCase().match(/^gemini-(\d+)(?:\.(\d+))?/);
-    const major = m ? Number(m[1]) : 0;
-    const minor = m && m[2] !== undefined ? Number(m[2]) : 0;
-    const isLite = /lite/i.test(name) ? 1 : 0;
-    const isPreview = /preview|exp|-\d{2}-\d{2}|-\d{3}$/i.test(name) ? 1 : 0;
-    const isRollingLatest = /latest$/i.test(name) ? 1 : 0;
-    return { major, minor, isLite, isPreview, isRollingLatest };
+  const rank = (name: string) => {
+    const n = name.toLowerCase();
+    if (n === 'gemini-2.5-flash-lite') return 0;
+    if (n === 'gemini-2.5-flash') return 1;
+    if (n === 'gemini-flash-lite-latest') return 2;
+    if (n === 'gemini-flash-latest') return 3;
+    const isLite = /lite/i.test(n);
+    const isPreview = /preview|exp|-\d{2}-\d{2}|-\d{3}$/i.test(n);
+    if (!isPreview && isLite) return 4;
+    if (!isPreview && !isLite) return 5;
+    if (isLite) return 6;
+    return 7;
   };
-  const pa = parse(a);
-  const pb = parse(b);
-  if (pa.isPreview !== pb.isPreview) return pa.isPreview - pb.isPreview;
-  if (pa.isRollingLatest !== pb.isRollingLatest) return pa.isRollingLatest - pb.isRollingLatest;
-  if (pb.major !== pa.major) return pb.major - pa.major;
-  if (pb.minor !== pa.minor) return pb.minor - pa.minor;
-  if (pa.isLite !== pb.isLite) return pa.isLite - pb.isLite;
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra !== rb) return ra - rb;
   return b.localeCompare(a);
 }
 
@@ -153,7 +157,7 @@ export function getSavedGeminiModel(): string {
   } catch {
     // ignore storage errors
   }
-  return 'gemini-2.5-flash';
+  return 'gemini-2.5-flash-lite';
 }
 
 export function saveGeminiModel(model: string): void {
@@ -210,7 +214,7 @@ function buildDirectGeminiRequest(
   };
 }
 
-let clientModelsMemCache: { keyHash: string; models: string[]; expiresAt: number } | null = null;
+let clientModelsMemCache: { keyHash: string; models: string[]; gemma: string[]; expiresAt: number } | null = null;
 
 async function discoverClientFlashModels(
   apiKey: string,
@@ -225,20 +229,32 @@ async function discoverClientFlashModels(
       ? preferred.trim()
       : '';
 
+  const isZeroQuotaNow = (m: string) => {
+    const exp = clientZeroQuotaCache.get(`${keyHash}:${m}`);
+    return Boolean(exp && Date.now() < exp);
+  };
+
   const buildOrdered = (discovered: string[]): string[] => {
     const ordered: string[] = [];
-    if (lastWorking && discovered.includes(lastWorking)) ordered.push(lastWorking);
-    if (cleanPreferred && discovered.includes(cleanPreferred) && !ordered.includes(cleanPreferred)) {
+    for (const m of discovered) {
+      if (!ordered.includes(m) && !isZeroQuotaNow(m)) ordered.push(m);
+    }
+    if (lastWorking && discovered.includes(lastWorking) && !isZeroQuotaNow(lastWorking)) {
+      const idx = ordered.indexOf(lastWorking);
+      if (idx > 0 && /^gemini-2\.5-/i.test(lastWorking)) {
+        ordered.splice(idx, 1);
+        ordered.unshift(lastWorking);
+      }
+    }
+    if (cleanPreferred && discovered.includes(cleanPreferred) && !ordered.includes(cleanPreferred) && !isZeroQuotaNow(cleanPreferred)) {
       ordered.push(cleanPreferred);
     }
-    for (const m of discovered) {
-      if (!ordered.includes(m)) ordered.push(m);
-    }
-    return ordered.slice(0, 4);
+    const finalList = ordered.length > 0 ? ordered : discovered;
+    return finalList.slice(0, 6);
   };
 
   const fallbackChain = Array.from(
-    new Set([lastWorking, cleanPreferred, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter(Boolean))
+    new Set([lastWorking, 'gemini-2.5-flash-lite', 'gemini-2.5-flash', cleanPreferred].filter(Boolean))
   );
 
   if (!forceRefresh) {
@@ -253,7 +269,12 @@ async function discoverClientFlashModels(
     try {
       const raw = localStorage.getItem(CLIENT_MODELS_CACHE_STORAGE);
       if (raw) {
-        const parsed = JSON.parse(raw) as { keyHash?: string; models?: string[]; expiresAt?: number };
+        const parsed = JSON.parse(raw) as {
+          keyHash?: string;
+          models?: string[];
+          gemma?: string[];
+          expiresAt?: number;
+        };
         if (
           parsed.keyHash === keyHash &&
           typeof parsed.expiresAt === 'number' &&
@@ -263,7 +284,13 @@ async function discoverClientFlashModels(
         ) {
           const valid = parsed.models.filter((m) => !isRetiredOrUnsupportedClientFlash(m));
           if (valid.length > 0) {
-            clientModelsMemCache = { keyHash, models: valid, expiresAt: parsed.expiresAt };
+            confirmedClientAiStudioKeys.add(keyHash);
+            clientModelsMemCache = {
+              keyHash,
+              models: valid,
+              gemma: Array.isArray(parsed.gemma) ? parsed.gemma : [],
+              expiresAt: parsed.expiresAt,
+            };
             return buildOrdered(valid);
           }
         }
@@ -281,21 +308,43 @@ async function discoverClientFlashModels(
       signal: ctrl.signal,
     });
     if (!resp.ok) return fallbackChain;
+    confirmedClientAiStudioKeys.add(keyHash);
     const json = await resp.json();
-    const live: string[] = (Array.isArray(json?.models) ? json.models : [])
+    const allGenerate: string[] = (Array.isArray(json?.models) ? json.models : [])
       .filter(
         (m: any) =>
           typeof m?.name === 'string' &&
           Array.isArray(m?.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes('generateContent')
       )
-      .map((m: any) => String(m.name).replace(/^models\//, ''))
+      .map((m: any) => String(m.name).replace(/^models\//, ''));
+
+    const live = allGenerate
       .filter((name: string) => /^gemini-.*flash/i.test(name) && !isRetiredOrUnsupportedClientFlash(name))
       .sort(compareClientFlashModels);
 
+    const gemma = allGenerate
+      .filter(
+        (name: string) =>
+          /^gemma-(?:[3-9])/i.test(name) &&
+          !/(?:^|-)(?:1b|2b|4b|e2b|e4b)(?:-|$)/i.test(name) &&
+          !/audio|tts|image|vision|embedding/i.test(name)
+      )
+      .sort((a, b) => {
+        const sizeA = Number(a.match(/(\d+)b/i)?.[1] || 0);
+        const sizeB = Number(b.match(/(\d+)b/i)?.[1] || 0);
+        if (sizeB !== sizeA) return sizeB - sizeA;
+        return b.localeCompare(a);
+      });
+
     const uniqueLive = Array.from(new Set(live));
     if (uniqueLive.length > 0) {
-      const entry = { keyHash, models: uniqueLive, expiresAt: Date.now() + CLIENT_DISCOVERY_TTL_MS };
+      const entry = {
+        keyHash,
+        models: uniqueLive,
+        gemma: Array.from(new Set(gemma)).slice(0, 2),
+        expiresAt: Date.now() + CLIENT_DISCOVERY_TTL_MS,
+      };
       clientModelsMemCache = entry;
       try {
         localStorage.setItem(CLIENT_MODELS_CACHE_STORAGE, JSON.stringify(entry));
@@ -609,6 +658,7 @@ function extractClientCandidateText(candidate: any): string {
 function resolveClientSourceName(rawUrl: string): string {
   try {
     const host = new URL(rawUrl).hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'vertexaisearch.cloud.google.com') return '';
     const known: Record<string, string> = {
       'aljazeera.net': 'El-Cezire',
       'aawsat.com': "Şarku'l-Evsat",
@@ -631,8 +681,6 @@ function resolveClientSourceName(rawUrl: string): string {
       'alkhaleej.ae': 'El-Halic',
       'albayan.ae': 'El-Beyan',
       'raya.com': 'Er-Raye',
-      'msn.com': 'MSN Arapça',
-      'kurdistan24.net': 'Kurdistan 24',
     };
     for (const [domain, name] of Object.entries(known)) {
       if (host === domain || host.endsWith(`.${domain}`)) return name;
@@ -831,23 +879,13 @@ async function directMobileGeminiEnrich(params: {
   const entryKind = classification.kind;
   const isDua = entryKind === 'dua';
 
-  // Only fall back to browser RSS when user has NO Gemini API key at all
   if (!apiKey) {
-    const preFetchedPress = isDua
-      ? []
-      : await fetchLiveArabicPressFromBrowser(
-          params.word,
-          entryKind === 'single' ? params.forms || '' : '',
-          inputTags
-        );
     return {
       mode: 'press-live-fallback',
       quota: quotaBefore,
       warning:
-        preFetchedPress.length > 0
-          ? 'Güncel Arap basınından canlı örnekler çekildi. Hızlı tam tahlil için Ayarlar’dan ücretsiz Gemini API anahtarı ekleyebilirsiniz.'
-          : 'Güncel basında bu ifade için eşleşme bulunamadı. Hızlı canlı basın araması ve tam tahlil için Ayarlar’dan ücretsiz Gemini API anahtarı girin.',
-      data: { contexts: preFetchedPress },
+        'Tam tahlil (kök, çekim, harf-i cer ve Fusha örnek cümleler) için Ayarlar’dan ücretsiz Gemini API anahtarı ekleyin.',
+      data: { contexts: [] },
     };
   }
 
@@ -864,58 +902,64 @@ async function directMobileGeminiEnrich(params: {
     .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
     .slice(0, 6);
 
-  const needSearch = !isDua;
-  const prompt = buildUnifiedLexiconPrompt({
-    word: params.word,
-    meaning: params.meaning,
-    forms: entryKind === 'single' && !params.forceRefresh ? params.forms : '',
-    classification,
-    preferredDomains,
-    preFetchedContexts: [],
-    allowedTypeTags: TYPE_TAGS,
-    allowWebSearch: needSearch,
-    reanalyze: Boolean(params.forceRefresh),
-    uiLang: params.uiLang || 'tr',
-  });
+  // Single ultra-fast structured JSON Gemini call (~1-2s, zero live search 429 quota issues!)
+  const promptText = params.onlyContexts
+    ? buildFreshContextsPrompt({
+        word: params.word,
+        meaning: params.meaning,
+        forms: entryKind === 'single' ? params.forms : '',
+        classification,
+        uiLang: params.uiLang || 'tr',
+      })
+    : buildUnifiedLexiconPrompt({
+        word: params.word,
+        meaning: params.meaning,
+        forms: entryKind === 'single' && !params.forceRefresh ? params.forms : '',
+        classification,
+        preferredDomains,
+        preFetchedContexts: [],
+        allowedTypeTags: TYPE_TAGS,
+        allowWebSearch: false,
+        reanalyze: Boolean(params.forceRefresh),
+        uiLang: params.uiLang || 'tr',
+      });
 
-  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks — automatically finds gemini-3.8-flash, gemini-2.5-flash, etc.)
+  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks; Flash-Lite first!)
   const keyHash = sanitizeApiKey(apiKey).slice(-12);
   let modelsToTry = await discoverClientFlashModels(apiKey);
-  const providersToTry: Array<'aistudio' | 'vertex'> = apiKey.trim().startsWith('AQ.')
-    ? ['aistudio', 'vertex']
-    : ['aistudio'];
+  const providersToTry: Array<'aistudio' | 'vertex'> =
+    confirmedClientAiStudioKeys.has(keyHash) || !apiKey.trim().startsWith('AQ.')
+      ? ['aistudio']
+      : ['aistudio', 'vertex'];
+  const gemmaSafetyNet = clientModelsMemCache?.keyHash === keyHash ? clientModelsMemCache.gemma : [];
 
   const postGemini = async (
     provider: 'aistudio' | 'vertex',
     modelId: string,
-    useSearch: boolean,
-    promptText: string,
     disableThinkingConfig = false
   ) => {
+    const isGemma = modelId.toLowerCase().startsWith('gemma');
     const mobileGenConfig: Record<string, unknown> = {
-      temperature: 0.15,
+      temperature: params.onlyContexts ? 0.45 : 0.15,
       maxOutputTokens: 4096,
     };
-    if (!disableThinkingConfig) {
+    if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
         mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
       } else if (/^gemini-[3-9]/i.test(modelId)) {
         mobileGenConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
       }
     }
-    if (!useSearch) {
+    if (!isGemma) {
       mobileGenConfig.responseMimeType = 'application/json';
     }
     const mobilePayload: Record<string, unknown> = {
       contents: [{ role: 'user', parts: [{ text: promptText }] }],
       generationConfig: mobileGenConfig,
     };
-    if (useSearch) {
-      mobilePayload.tools = [{ google_search: {} }];
-    }
     const reqInfo = buildDirectGeminiRequest(apiKey, modelId, provider);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), useSearch ? 25000 : 16000);
+    const timer = setTimeout(() => ctrl.abort(), 16000);
     try {
       return await fetch(reqInfo.url, {
         method: 'POST',
@@ -928,33 +972,32 @@ async function directMobileGeminiEnrich(params: {
     }
   };
 
-  let resp: Response | null = null;
-  let usedSearchGrounding = false;
-  const recordedErrors: Array<{ priority: number; message: string }> = [];
+  const errors: Array<{ priority: number; message: string }> = [];
   const deadModels = new Set<string>();
   const deadProviders = new Set<'aistudio' | 'vertex'>();
-
-  const recordClientError = (priority: number, message: string) => {
-    if (!recordedErrors.some((e) => e.message === message)) {
-      recordedErrors.push({ priority, message });
-    }
+  const recordErr = (priority: number, message: string) => {
+    if (!errors.some((e) => e.message === message)) errors.push({ priority, message });
   };
 
-  const runClientPass = async (useSearch: boolean, promptText: string): Promise<Response | null> => {
+  let parsedResult: Record<string, unknown> | null = null;
+
+  const tryList = async (candidateModels: string[]): Promise<boolean> => {
     let sawRateLimit = false;
     outerLoop: for (const provider of providersToTry) {
       if (deadProviders.has(provider)) continue;
-      if (provider === 'vertex' && sawRateLimit) break;
+      if (provider === 'vertex' && (sawRateLimit || confirmedClientAiStudioKeys.has(keyHash))) break;
       const pName = provider === 'vertex' ? 'Vertex AI' : 'Google AI Studio';
 
-      for (const modelId of modelsToTry) {
+      for (const modelId of candidateModels) {
         if (deadModels.has(`${provider}:${modelId}`)) continue;
+        const isGemma = modelId.toLowerCase().startsWith('gemma');
+        if (isGemma && provider === 'vertex') continue;
         try {
-          let attempt = await postGemini(provider, modelId, useSearch, promptText, false);
+          let attempt = await postGemini(provider, modelId, false);
           if (attempt.status === 400) {
             const txt = await attempt.text();
             if (/thinking/i.test(txt)) {
-              attempt = await postGemini(provider, modelId, useSearch, promptText, true);
+              attempt = await postGemini(provider, modelId, true);
             } else {
               let gMsg = '';
               try {
@@ -964,19 +1007,30 @@ async function directMobileGeminiEnrich(params: {
               }
               if (txt.includes('API_KEY_INVALID') || /api key/i.test(gMsg)) {
                 deadProviders.add(provider);
-                recordClientError(1, 'API anahtarı geçersiz (400). Ayarlar’daki göz simgesinden anahtarı kontrol edin.');
+                recordErr(1, 'API anahtarı geçersiz (400). Ayarlar’daki göz simgesinden anahtarı kontrol edin.');
                 continue outerLoop;
               }
-              recordClientError(3, `${pName}/${modelId} (400): ${gMsg}`);
+              recordErr(3, `${pName}/${modelId} (400): ${gMsg}`);
               continue;
             }
           }
 
           if (attempt.ok) {
-            usedSearchGrounding = useSearch;
-            cachedClientWorkingModel = modelId;
-            saveWorkingModel(keyHash, modelId);
-            return attempt;
+            const jsonResp = await attempt.json();
+            const cand = jsonResp?.candidates?.[0];
+            const rawText = extractClientCandidateText(cand);
+            const maybeParsed = extractJsonBlock(rawText);
+            if (maybeParsed) {
+              if (provider === 'aistudio') confirmedClientAiStudioKeys.add(keyHash);
+              if (!isGemma) {
+                cachedClientWorkingModel = modelId;
+                saveWorkingModel(keyHash, modelId);
+              }
+              parsedResult = maybeParsed;
+              return true;
+            }
+            recordErr(3, `${pName}/${modelId}: geçersiz JSON döndürdü.`);
+            continue;
           }
 
           const errTxt = await attempt.text();
@@ -988,12 +1042,12 @@ async function directMobileGeminiEnrich(params: {
           }
           if (attempt.status === 400 && (errTxt.includes('API_KEY_INVALID') || /api key/i.test(gMsg))) {
             deadProviders.add(provider);
-            recordClientError(1, 'API anahtarı geçersiz (400). Ayarlar’daki göz simgesinden anahtarı kontrol edin.');
+            recordErr(1, 'API anahtarı geçersiz (400). Ayarlar’daki göz simgesinden anahtarı kontrol edin.');
             continue outerLoop;
           }
           if (attempt.status === 401 || attempt.status === 403) {
             deadProviders.add(provider);
-            recordClientError(
+            recordErr(
               1,
               attempt.status === 401
                 ? 'API anahtarı geçersiz (401). Ayarlar’daki göz simgesinden anahtarı kontrol edin.'
@@ -1003,7 +1057,23 @@ async function directMobileGeminiEnrich(params: {
           }
           if (attempt.status === 429) {
             sawRateLimit = true;
-            recordClientError(2, `${pName}/${modelId} (429): Ücretsiz dakikalık/günlük hız sınırı dolu. 15–30 sn bekleyip tekrar deneyin.`);
+            if (provider === 'aistudio') confirmedClientAiStudioKeys.add(keyHash);
+            const isZeroQuota = /limit:\s*0\b/i.test(gMsg) || /limit:\s*0\b/i.test(errTxt);
+            if (isZeroQuota) {
+              deadModels.add(`${provider}:${modelId}`);
+              clientZeroQuotaCache.set(`${keyHash}:${modelId}`, Date.now() + CLIENT_ZERO_QUOTA_TTL_MS);
+              if (cachedClientWorkingModel === modelId) {
+                cachedClientWorkingModel = '';
+                clearSavedWorkingModel();
+              }
+            }
+            const shortDetail = gMsg ? gMsg.split(/\.\s+/)[0].slice(0, 90) : '';
+            recordErr(
+              2,
+              isZeroQuota
+                ? `${pName}/${modelId} (429): Ücretsiz kota kapalı (limit: 0).`
+                : `${pName}/${modelId} (429): ${shortDetail || 'Ücretsiz hız sınırı dolu.'}`
+            );
             continue;
           }
           if (attempt.status === 404) {
@@ -1012,51 +1082,36 @@ async function directMobileGeminiEnrich(params: {
               cachedClientWorkingModel = '';
               clearSavedWorkingModel();
             }
-            recordClientError(4, `${pName}/${modelId} (404): ${gMsg || 'Model bulunamadı.'}`);
+            recordErr(4, `${pName}/${modelId} (404): ${gMsg || 'Model bulunamadı.'}`);
             continue;
           }
-          recordClientError(3, `${pName}/${modelId} (${attempt.status}): ${gMsg}`);
+          recordErr(3, `${pName}/${modelId} (${attempt.status}): ${gMsg}`);
         } catch (err: any) {
-          recordClientError(3, `${pName}/${modelId}: ${err?.name === 'AbortError' ? 'zaman aşımı' : 'ağ hatası'}`);
+          recordErr(3, `${pName}/${modelId}: ${err?.name === 'AbortError' ? 'zaman aşımı' : 'ağ hatası'}`);
         }
       }
     }
-    return null;
+    return false;
   };
 
-  // PASS 1: Try Google Search Grounding across live Flash models FIRST (so real Arabic media ALWAYS wins!)
-  if (needSearch) {
-    resp = await runClientPass(true, prompt);
-    if (!resp && deadModels.size >= modelsToTry.length && deadProviders.size < providersToTry.length) {
-      const refreshed = await discoverClientFlashModels(apiKey, undefined, true);
-      const brandNew = refreshed.filter((m) => !modelsToTry.includes(m));
-      if (brandNew.length > 0) {
-        modelsToTry = brandNew;
-        resp = await runClientPass(true, prompt);
-      }
+  await tryList(Array.from(new Set([...modelsToTry, ...gemmaSafetyNet])));
+  if (!parsedResult && deadModels.size >= modelsToTry.length && deadProviders.size < providersToTry.length) {
+    const refreshed = await discoverClientFlashModels(apiKey, undefined, true);
+    const brandNew = refreshed.filter((m) => !modelsToTry.includes(m));
+    if (brandNew.length > 0) {
+      modelsToTry = brandNew;
+      await tryList(brandNew);
     }
   }
 
-  // PASS 2: Only if Dua OR every Flash model rejected/exhausted google_search -> 1 fast searchless call
-  if (!resp && deadProviders.size < providersToTry.length) {
-    const noSearchPrompt = isDua
-      ? prompt
-      : `${prompt}\n\nÖNEMLİ EK KURAL: Şu an canlı web araması kapalıdır. ASLA uydurma haber linki veya gazete ana sayfası URL'si yazma! Tüm örneklerde "url": "" bırak; edebi/kitap/Fusha örnekler üretip "source" alanına "Edebiyat Kitabı", "Hikâye / Hitabet", "İktisat Kitabı", "Hukuk Kitabı" veya "Fusha Kullanım" yaz.`;
-    resp = await runClientPass(false, noSearchPrompt);
-  }
-
-  if (!resp) {
-    recordedErrors.sort((a, b) => a.priority - b.priority);
-    const summary = recordedErrors.slice(0, 2).map((e) => e.message).join(' | ');
+  if (!parsedResult) {
+    errors.sort((a, b) => a.priority - b.priority);
+    const summary = errors.slice(0, 2).map((e) => e.message).join(' | ');
     throw new Error(summary || `Modeller yanıt vermedi (${modelsToTry.join(', ')})`);
   }
 
-  const rawJson = await resp.json();
   const quotaAfter = incrementClientDailyQuota();
-  const candidate = rawJson?.candidates?.[0];
-  const rawText = extractClientCandidateText(candidate);
-  const parsed = extractJsonBlock(rawText);
-  if (!parsed) throw new Error('Tahlil yanıtı çözümlenemedi.');
+  const parsed = parsedResult as Record<string, any>;
 
   let canonicalWord = String(parsed.canonicalWord || '').trim() || params.word;
   if (classification.isMultiWord && canonicalWord.split(/\s+/).filter(Boolean).length < 2) {
@@ -1065,98 +1120,42 @@ async function directMobileGeminiEnrich(params: {
   const formsStr =
     entryKind === 'single' ? String((parsed.morphology as any)?.forms || '').trim() : '';
 
-  const groundingChunks: Array<{ uri: string; title: string; label: string }> = usedSearchGrounding
-    ? (candidate?.groundingMetadata?.groundingChunks || [])
-        .map((ch: any) => {
-          const uri = typeof ch?.web?.uri === 'string' ? ch.web.uri.trim() : '';
-          const title = typeof ch?.web?.title === 'string' ? ch.web.title.trim() : '';
-          const label = resolveDomainLabel(title) || resolveClientSourceName(uri) || title;
-          return { uri, title, label };
-        })
-        .filter((ch: { uri: string }) => isRealArticleUrl(ch.uri))
-    : [];
-
   const validTypeSet = new Set<string>(TYPE_TAGS);
   const validDomainSet = new Set<string>(DOMAIN_TAGS);
 
-  const rawAiContexts = Array.isArray(parsed.contexts) ? parsed.contexts : [];
-  let filteredAiContexts = rawAiContexts.filter((c: any) => {
-    if (!c?.sentence || typeof c.sentence !== 'string' || c.sentence.trim().length < 10) return false;
-    return (
-      verifySentenceForEntry(c.sentence, canonicalWord, formsStr, inputTags) ||
-      verifySentenceForEntry(c.sentence, params.word, formsStr, inputTags)
-    );
-  });
-
-  if (filteredAiContexts.length === 0 && rawAiContexts.length > 0) {
-    filteredAiContexts = rawAiContexts.filter(
-      (c: any) =>
-        c &&
-        typeof c.sentence === 'string' &&
-        (c.sentence.match(/[\u0600-\u06FF]/g) || []).length >= 10
-    );
-  }
-
-  const usedChunkIdx = new Set<number>();
-  const aiContexts: EnrichedPressContext[] = filteredAiContexts.map((c: any) => {
-    let sourceLabel = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
-    const candidateUrl = typeof c.url === 'string' ? c.url.trim() : '';
-    const looksLikeBookOrAi = /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog|Book|Literature)/i.test(
-      sourceLabel
-    );
-
-    let matchedChunk: { uri: string; title: string; label: string } | undefined;
-    if (usedSearchGrounding && !looksLikeBookOrAi && groundingChunks.length > 0) {
-      // 1. Try matching by publication name / domain title
-      const srcLower = sourceLabel.toLowerCase();
-      let pickIdx = groundingChunks.findIndex(
-        (ch, i) =>
-          !usedChunkIdx.has(i) &&
-          srcLower &&
-          (ch.title.toLowerCase().includes(srcLower) ||
-            ch.label.toLowerCase().includes(srcLower) ||
-            srcLower.includes(ch.label.toLowerCase()))
-      );
-      // 2. Otherwise take next unused verified grounding chunk from this Google Search
-      if (pickIdx === -1) {
-        pickIdx = groundingChunks.findIndex((_, i) => !usedChunkIdx.has(i));
-      }
-      if (pickIdx !== -1) {
-        usedChunkIdx.add(pickIdx);
-        matchedChunk = groundingChunks[pickIdx];
-      }
-    }
-
-    const verifiedUrl =
-      matchedChunk?.uri ||
-      (usedSearchGrounding && isRealArticleUrl(candidateUrl) ? candidateUrl : '');
-
-    if (matchedChunk && (!sourceLabel || looksLikeBookOrAi)) {
-      sourceLabel = matchedChunk.label || matchedChunk.title;
-    } else if (!verifiedUrl && (!sourceLabel || !looksLikeBookOrAi)) {
-      sourceLabel = isDua ? 'Fusha Diyalog' : 'Fusha Kullanım';
-    }
-
-    return {
-      sentence: String(c.sentence).trim(),
-      source: sourceLabel || (verifiedUrl ? resolveClientSourceName(verifiedUrl) : 'Fusha Kullanım'),
-      category: validDomainSet.has(c.category) ? c.category : '',
-      date: String(c.date || '').trim(),
-      url: verifiedUrl,
-      note: String(c.note || '').trim(),
-    };
-  });
-
-  // Grounded live media contexts FIRST, then book/Fusha contexts (max 3)
+  const rawContexts = Array.isArray(parsed.contexts) ? parsed.contexts : [];
   const contexts: EnrichedPressContext[] = [];
   const seenKeys = new Set<string>();
-  for (const item of [...aiContexts.filter((c) => Boolean(c.url)), ...aiContexts.filter((c) => !c.url)]) {
-    const k = stripHarakat(item.sentence).slice(0, 35);
-    if (!seenKeys.has(k) && contexts.length < 3) {
-      seenKeys.add(k);
-      contexts.push(item);
-    }
+  const now = new Date();
+  const todayStr = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
+  for (const c of rawContexts) {
+    if (!c || typeof c.sentence !== 'string') continue;
+    const sentenceStr = c.sentence.trim();
+    if ((sentenceStr.match(/[\u0600-\u06FF]/g) || []).length < 8) continue;
+    const k = stripHarakat(sentenceStr).slice(0, 35);
+    if (seenKeys.has(k)) continue;
+    seenKeys.add(k);
+
+    const rawSrc = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
+    const safeSrc =
+      rawSrc && /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog|Book|Literature)/i.test(rawSrc)
+        ? rawSrc
+        : isDua
+        ? 'Fusha Diyalog'
+        : 'Fusha Kullanım';
+
+    contexts.push({
+      sentence: sentenceStr,
+      source: safeSrc,
+      category: validDomainSet.has(c.category) ? c.category : '',
+      date: todayStr,
+      url: '',
+      note: String(c.note || '').trim(),
+    });
+    if (contexts.length >= 3) break;
   }
+
+  const searchWarning = contexts.length === 0 ? 'Bu ifade için örnek cümle üretilemedi.' : undefined;
 
   const prepositionUsages: PrepositionUsage[] = (
     Array.isArray(parsed.prepositionUsages) ? parsed.prepositionUsages : []
@@ -1201,6 +1200,7 @@ async function directMobileGeminiEnrich(params: {
   return {
     mode: 'gemini-grounded',
     quota: quotaAfter,
+    warning: searchWarning,
     data: {
       canonicalWord,
       vocalizedWord: canonicalWord,

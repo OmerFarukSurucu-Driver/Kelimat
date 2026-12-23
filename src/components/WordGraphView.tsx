@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Simulation } from 'd3-force';
 import {
   Crosshair,
   Expand,
@@ -8,44 +9,23 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type { WordEntry } from '../types/kelimat';
 import { getMatchCore, highlightArabicSentence, stripHarakat } from '../utils/arabic';
+import {
+  createWordGraphSimulation,
+  measureHubPlaque,
+  measureSwissWordCard,
+  type HubKind,
+  type LayoutLink,
+  type LayoutNode,
+  type LinkKind,
+} from '../utils/graphLayoutEngine';
 import { getSRSStatusLabel } from '../utils/srs';
 import { useI18n } from '../i18n/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
-
-type HubKind = 'kelime' | 'tabir' | 'kalip' | 'mesel' | 'dua';
-type LinkKind = 'skeleton' | 'root' | 'synonym' | 'antonym' | 'prep';
-
-interface GraphNode {
-  id: string;
-  kind: 'hub' | 'entry';
-  hubKind: HubKind;
-  label: string;
-  sublabel?: string;
-  entry?: WordEntry;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  anchorX: number;
-  anchorY: number;
-  hubCenterX: number;
-  hubCenterY: number;
-  targetDist: number;
-  radius: number;
-  degree: number;
-  srsStatus?: WordEntry['srs']['status'];
-}
-
-interface GraphLink {
-  source: string;
-  target: string;
-  kind: LinkKind;
-  meta?: string;
-}
 
 interface WordGraphViewProps {
   allEntries: WordEntry[];
@@ -102,14 +82,6 @@ function extractPrepKeys(entry: WordEntry): string[] {
   return Array.from(out);
 }
 
-function formatCardLabel(word: string): string {
-  const trimmed = word.trim();
-  if (trimmed.length <= 24) return trimmed;
-  const parts = trimmed.split(/\s+/);
-  if (parts.length <= 3) return `${trimmed.slice(0, 22)}…`;
-  return `${parts.slice(0, 3).join(' ')}…`;
-}
-
 interface ThemePalette {
   bg: string;
   gridDot: string;
@@ -121,34 +93,34 @@ interface ThemePalette {
   rootGold: string;
   prepTeal: string;
   skeletonLine: string;
-  nodeFill: string;
-  nodeStroke: string;
+  cardFill: string;
+  cardBorder: string;
+  cardShadow: string;
   hubBg: string;
-  labelHalo: string;
 }
 
 function readThemePalette(darkMode: boolean): ThemePalette {
   if (darkMode) {
     return {
       bg: '#0D0E12',
-      gridDot: 'rgba(255, 255, 255, 0.055)',
+      gridDot: 'rgba(255, 255, 255, 0.05)',
       ink: '#F4F4F0',
       muted: '#8D919C',
       accent: '#4F7CFF',
-      accentSoft: 'rgba(79, 124, 255, 0.22)',
+      accentSoft: 'rgba(79, 124, 255, 0.24)',
       red: '#FF4554',
       rootGold: '#D9A441',
       prepTeal: '#2DD4BF',
-      skeletonLine: 'rgba(255, 255, 255, 0.085)',
-      nodeFill: '#171920',
-      nodeStroke: 'rgba(244, 244, 240, 0.42)',
-      hubBg: '#171920',
-      labelHalo: 'rgba(13, 14, 18, 0.88)',
+      skeletonLine: 'rgba(255, 255, 255, 0.08)',
+      cardFill: '#161820',
+      cardBorder: 'rgba(244, 244, 240, 0.24)',
+      cardShadow: 'rgba(0, 0, 0, 0.42)',
+      hubBg: '#181B24',
     };
   }
   return {
     bg: '#FAF9F5',
-    gridDot: 'rgba(15, 17, 21, 0.065)',
+    gridDot: 'rgba(15, 17, 21, 0.06)',
     ink: '#0F1115',
     muted: '#6B7280',
     accent: '#0033FF',
@@ -157,10 +129,10 @@ function readThemePalette(darkMode: boolean): ThemePalette {
     rootGold: '#B47A14',
     prepTeal: '#0F766E',
     skeletonLine: 'rgba(15, 17, 21, 0.085)',
-    nodeFill: '#FFFFFF',
-    nodeStroke: 'rgba(15, 17, 21, 0.36)',
+    cardFill: '#FFFFFF',
+    cardBorder: 'rgba(15, 17, 21, 0.22)',
+    cardShadow: 'rgba(15, 17, 21, 0.08)',
     hubBg: '#FFFFFF',
-    labelHalo: 'rgba(250, 249, 245, 0.92)',
   };
 }
 
@@ -182,9 +154,30 @@ export default function WordGraphView({
   const [showAntonym, setShowAntonym] = useState(true);
   const [showPrep, setShowPrep] = useState(false);
 
-  // Selected node for floating Pop-up Görüntüleyici & Fullscreen toggle
+  // Selected node for floating Pop-up Görüntüleyici & true Cinema Fullscreen toggle
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(focusEntryId);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileLayersOpen, setMobileLayersOpen] = useState(false);
+  const [fontsTick, setFontsTick] = useState(0);
+  const activeLayerCount =
+    Number(showSkeleton) +
+    Number(showRoot) +
+    Number(showSynonym) +
+    Number(showAntonym) +
+    Number(showPrep);
+
+  // Re-measure Amiri Arabic bounding boxes once webfont finishes loading on cold visit
+  useEffect(() => {
+    let active = true;
+    if (typeof document !== 'undefined' && 'fonts' in document) {
+      document.fonts.ready.then(() => {
+        if (active) setFontsTick((v) => v + 1);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync selection when jumping from Detail Card ("Ağda Gör")
   useEffect(() => {
@@ -193,23 +186,17 @@ export default function WordGraphView({
     }
   }, [focusEntryId]);
 
-  // Lock body scroll and allow Esc to exit fullscreen cleanly
+  // Allow Esc to exit cinema fullscreen cleanly
   useEffect(() => {
     if (!isFullscreen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        // If a higher modal (Detail Card / Form / Lightbox) is open above fullscreen, let it close first
         if (document.querySelector('.z-40, .z-50')) return;
         setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFullscreen]);
 
   const activeSourceEntries = useMemo(
@@ -217,13 +204,14 @@ export default function WordGraphView({
     [focusEntryId, allEntries, entries]
   );
 
-  // Build full linguistic graph (both relations & topology)
+  // Build linguistic graph & exact measured Swiss card dimensions
   const graphData = useMemo(() => {
+    void fontsTick; // re-compute exact Amiri bounding boxes after webfont load
     const baseEntries = activeSourceEntries;
     if (baseEntries.length === 0) {
       return {
-        nodes: [] as GraphNode[],
-        links: [] as GraphLink[],
+        nodes: [] as LayoutNode[],
+        links: [] as LayoutLink[],
         adjacency: new Map<string, Set<string>>(),
         entryById: new Map<string, WordEntry>(),
         relationsByEntry: new Map<
@@ -253,7 +241,6 @@ export default function WordGraphView({
       return hit && hit.id !== selfId ? hit : null;
     };
 
-    // Group by root, preposition, and primary hub
     const byRoot = new Map<string, WordEntry[]>();
     const byPrep = new Map<string, WordEntry[]>();
     const hubEntries = new Map<HubKind, WordEntry[]>();
@@ -275,15 +262,14 @@ export default function WordGraphView({
       }
     }
 
-    // Build linguistic edges across all entries first (so focus mode knows exact neighbors!)
-    const allLinks: GraphLink[] = [];
+    const allLinks: LayoutLink[] = [];
     const seenEdge = new Set<string>();
     const addEdge = (a: string, b: string, kind: LinkKind, meta?: string) => {
       if (a === b) return;
       const key = a < b ? `${kind}|${a}|${b}` : `${kind}|${b}|${a}`;
       if (seenEdge.has(key)) return;
       seenEdge.add(key);
-      allLinks.push({ source: a, target: b, kind, meta });
+      allLinks.push({ source: a, target: b, sourceId: a, targetId: b, kind, meta });
     };
 
     const relationsByEntry = new Map<
@@ -304,7 +290,6 @@ export default function WordGraphView({
       });
     }
 
-    // Synonym & Antonym links
     for (const e of baseEntries) {
       for (const syn of e.synonyms || []) {
         const target = findLinked(syn, e.id);
@@ -328,7 +313,6 @@ export default function WordGraphView({
       }
     }
 
-    // Shared Root links (star/chain to avoid O(k^2) explosion on huge root families)
     for (const [rootKey, group] of byRoot.entries()) {
       if (group.length < 2) continue;
       const sorted = [...group].sort((a, b) => a.createdAt - b.createdAt);
@@ -344,7 +328,6 @@ export default function WordGraphView({
           if (rB.sameRoot.length < 16 && !rB.sameRoot.some((x) => x.id === a.id)) {
             rB.sameRoot.push(a);
           }
-          // Connect clique for small families (<=5), or hub-star + chain for larger ones
           if (showRoot && (sorted.length <= 5 || i === 0 || j === i + 1)) {
             addEdge(a.id, b.id, 'root', rootKey);
           }
@@ -352,7 +335,6 @@ export default function WordGraphView({
       }
     }
 
-    // Optional Shared Preposition links (capped so it never creates a hairball)
     if (showPrep) {
       for (const [prepKey, group] of byPrep.entries()) {
         if (group.length < 2) continue;
@@ -371,7 +353,6 @@ export default function WordGraphView({
       }
     }
 
-    // Determine visible entries (either full set OR focused local neighborhood!)
     let visibleEntries = baseEntries;
     let visibleLinks = [...allLinks];
 
@@ -380,14 +361,12 @@ export default function WordGraphView({
       const focusHub = classifyPrimaryHub(focusEntry);
       const keepIds = new Set<string>([focusEntryId]);
 
-      // 1st-degree linguistic neighbors
       const rel = relationsByEntry.get(focusEntryId);
       if (rel) {
         for (const n of [...rel.synonyms, ...rel.antonyms, ...rel.sameRoot, ...rel.samePrep]) {
           keepIds.add(n.id);
         }
       }
-      // 2nd-degree linguistic neighbors (capped at 18 so focus view stays crisp and airy)
       const firstHop = Array.from(keepIds);
       for (const hopId of firstHop) {
         if (hopId === focusEntryId) continue;
@@ -398,7 +377,6 @@ export default function WordGraphView({
           keepIds.add(n.id);
         }
       }
-      // If isolated word (no root/syn/ant yet), include up to 10 closest peers from same category hub
       if (keepIds.size <= 2) {
         const sameCluster = hubEntries.get(focusHub) || [];
         for (const peer of sameCluster.slice(0, 12)) {
@@ -407,10 +385,9 @@ export default function WordGraphView({
       }
 
       visibleEntries = baseEntries.filter((e) => keepIds.has(e.id));
-      visibleLinks = allLinks.filter((l) => keepIds.has(l.source) && keepIds.has(l.target));
+      visibleLinks = allLinks.filter((l) => keepIds.has(l.sourceId) && keepIds.has(l.targetId));
     }
 
-    // Build active hubs & non-overlapping proportional galaxy layout
     const visibleHubCounts = new Map<HubKind, number>();
     for (const e of visibleEntries) {
       const hk = classifyPrimaryHub(e);
@@ -418,21 +395,20 @@ export default function WordGraphView({
     }
     const activeHubs = HUB_ORDER.filter((h) => (visibleHubCounts.get(h) || 0) > 0);
 
-    // Compute exact disk radius each cluster needs so NO two nodes ever overlap
-    const NODE_SPIRAL_STEP = 44;
+    // Generous rectangular-card-aware constellation radii so every Swiss card has room!
+    const CARD_SPIRAL_STEP = 92;
     const clusterRadiusMap = new Map<HubKind, number>();
     for (const hk of activeHubs) {
       const c = visibleHubCounts.get(hk) || 1;
-      clusterRadiusMap.set(hk, Math.max(108, 70 + Math.sqrt(c) * NODE_SPIRAL_STEP));
+      clusterRadiusMap.set(hk, Math.max(175, 115 + Math.sqrt(c) * CARD_SPIRAL_STEP));
     }
 
-    const nodes: GraphNode[] = [];
+    const nodes: LayoutNode[] = [];
     const hubAnchorMap = new Map<HubKind, { x: number; y: number }>();
     const totalVisible = visibleEntries.length;
 
     if (focusEntryId) {
-      // Focus mode: center word sits at (0,0), active hubs sit quietly on outer ring
-      const focusRing = Math.max(260, 140 + Math.sqrt(totalVisible) * 34);
+      const focusRing = Math.max(360, 210 + Math.sqrt(totalVisible) * 62);
       activeHubs.forEach((hk, idx) => {
         const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / Math.max(1, activeHubs.length);
         hubAnchorMap.set(hk, {
@@ -443,8 +419,6 @@ export default function WordGraphView({
     } else if (activeHubs.length === 1) {
       hubAnchorMap.set(activeHubs[0], { x: 0, y: 0 });
     } else {
-      // Check if one dominant hub holds >42% of entries (e.g. Kelime):
-      // place dominant galaxy at (0,0) and orbit the other constellations outside its boundary!
       const sortedBySize = [...activeHubs].sort(
         (a, b) => (visibleHubCounts.get(b) || 0) - (visibleHubCounts.get(a) || 0)
       );
@@ -453,18 +427,16 @@ export default function WordGraphView({
 
       if (dominantShare >= 0.42 && activeHubs.length >= 2) {
         hubAnchorMap.set(dominantHub, { x: 0, y: 0 });
-        const domR = clusterRadiusMap.get(dominantHub) || 180;
+        const domR = clusterRadiusMap.get(dominantHub) || 260;
         const satellites = activeHubs.filter((h) => h !== dominantHub);
-        const satGap = 115;
-        // Ensure satellites also don't collide with each other on the outer orbit
+        const satGap = 150;
         const satCircumferenceNeeded = satellites.reduce(
-          (sum, h) => sum + (clusterRadiusMap.get(h) || 110) * 2 + satGap,
+          (sum, h) => sum + (clusterRadiusMap.get(h) || 175) * 2 + satGap,
           0
         );
         const minOrbitFromPerimeter = satCircumferenceNeeded / (2 * Math.PI);
 
-        // Assign angular share proportional to each satellite's visual width
-        const weights = satellites.map((h) => (clusterRadiusMap.get(h) || 110) + satGap * 0.5);
+        const weights = satellites.map((h) => (clusterRadiusMap.get(h) || 175) + satGap * 0.5);
         const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
         let cursorAngle = -Math.PI / 2;
 
@@ -472,22 +444,21 @@ export default function WordGraphView({
           const slice = (weights[i] / totalWeight) * Math.PI * 2;
           const midAngle = cursorAngle + slice / 2;
           cursorAngle += slice;
-          const satR = clusterRadiusMap.get(hk) || 110;
-          const orbitDist = Math.max(domR + satR + 105, minOrbitFromPerimeter);
+          const satR = clusterRadiusMap.get(hk) || 175;
+          const orbitDist = Math.max(domR + satR + 130, minOrbitFromPerimeter);
           hubAnchorMap.set(hk, {
             x: Math.cos(midAngle) * orbitDist,
             y: Math.sin(midAngle) * orbitDist,
           });
         });
       } else {
-        // Balanced distribution: weighted non-overlapping ring
-        const gap = 120;
+        const gap = 155;
         const perimeterNeeded = activeHubs.reduce(
-          (sum, h) => sum + (clusterRadiusMap.get(h) || 110) * 2 + gap,
+          (sum, h) => sum + (clusterRadiusMap.get(h) || 175) * 2 + gap,
           0
         );
-        const ringR = Math.max(220, perimeterNeeded / (2 * Math.PI));
-        const weights = activeHubs.map((h) => (clusterRadiusMap.get(h) || 110) + gap * 0.5);
+        const ringR = Math.max(300, perimeterNeeded / (2 * Math.PI));
+        const weights = activeHubs.map((h) => (clusterRadiusMap.get(h) || 175) + gap * 0.5);
         const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
         let cursorAngle = -Math.PI / 2;
 
@@ -507,11 +478,13 @@ export default function WordGraphView({
       const pos = hubAnchorMap.get(hk) || { x: 0, y: 0 };
       if (showSkeleton) {
         const count = visibleHubCounts.get(hk) || 0;
+        const hubLabel = t(HUB_LABEL_KEYS[hk]);
+        const plaque = measureHubPlaque(hubLabel);
         nodes.push({
           id: `hub:${hk}`,
           kind: 'hub',
           hubKind: hk,
-          label: t(HUB_LABEL_KEYS[hk]),
+          label: hubLabel,
           sublabel: String(count),
           x: pos.x,
           y: pos.y,
@@ -521,27 +494,32 @@ export default function WordGraphView({
           anchorY: pos.y,
           hubCenterX: pos.x,
           hubCenterY: pos.y,
-          targetDist: 0,
-          radius: 25,
+          boxW: plaque.boxW,
+          boxH: plaque.boxH,
+          lines: [hubLabel],
+          fontSize: 15,
+          lineHeight: 20,
+          opticalOffsetY: 0,
+          radius: 30,
           degree: count,
         });
       }
     });
 
-    // Add skeleton edges if enabled
-    const finalLinks: GraphLink[] = [...visibleLinks];
+    const finalLinks: LayoutLink[] = [...visibleLinks];
     if (showSkeleton) {
       for (const e of visibleEntries) {
         const hk = classifyPrimaryHub(e);
         finalLinks.push({
           source: `hub:${hk}`,
           target: e.id,
+          sourceId: `hub:${hk}`,
+          targetId: e.id,
           kind: 'skeleton',
         });
       }
     }
 
-    // Compute degree & adjacency
     const adjacency = new Map<string, Set<string>>();
     const degreeMap = new Map<string, number>();
     const touchAdj = (u: string, v: string) => {
@@ -549,15 +527,14 @@ export default function WordGraphView({
       adjacency.get(u)!.add(v);
     };
     for (const l of finalLinks) {
-      touchAdj(l.source, l.target);
-      touchAdj(l.target, l.source);
+      touchAdj(l.sourceId, l.targetId);
+      touchAdj(l.targetId, l.sourceId);
       if (l.kind !== 'skeleton') {
-        degreeMap.set(l.source, (degreeMap.get(l.source) || 0) + 1);
-        degreeMap.set(l.target, (degreeMap.get(l.target) || 0) + 1);
+        degreeMap.set(l.sourceId, (degreeMap.get(l.sourceId) || 0) + 1);
+        degreeMap.set(l.targetId, (degreeMap.get(l.targetId) || 0) + 1);
       }
     }
 
-    // Sort entries inside each hub by shared root (so root families sit side-by-side!) then degree
     const entriesByHubSorted = new Map<HubKind, WordEntry[]>();
     for (const hk of activeHubs) entriesByHubSorted.set(hk, []);
     for (const e of visibleEntries) {
@@ -575,7 +552,8 @@ export default function WordGraphView({
       });
     }
 
-    // Golden-angle phyllotaxis spiral placement with guaranteed non-overlapping spacing!
+    // Golden-angle phyllotaxis initial slots with slightly wider horizontal aspect (1.28x)
+    // to match horizontal Arabic rectangular Swiss word cards!
     const GOLDEN_ANGLE = 2.399963229728653;
 
     for (const hk of activeHubs) {
@@ -585,28 +563,24 @@ export default function WordGraphView({
       list.forEach((e, idxInHub) => {
         const isFocusCenter = focusEntryId === e.id;
         const deg = degreeMap.get(e.id) || 0;
+        const metrics = measureSwissWordCard(e.word, isFocusCenter);
 
         let sx: number;
         let sy: number;
-        let targetDist: number;
 
         if (isFocusCenter) {
           sx = 0;
           sy = 0;
-          targetDist = 0;
         } else if (focusEntryId) {
-          const r = 115 + Math.sqrt(idxInHub + 0.5) * 44;
+          const r = 135 + Math.sqrt(idxInHub + 0.5) * 86;
           const a = idxInHub * GOLDEN_ANGLE;
-          sx = Math.cos(a) * r;
-          sy = Math.sin(a) * r;
-          targetDist = r;
+          sx = Math.cos(a) * r * 1.24;
+          sy = Math.sin(a) * r * 0.92;
         } else {
-          // Generous phyllotaxis disk starting outside the hub circle (min distance >= 64px)
-          const r = 64 + Math.sqrt(idxInHub + 0.6) * NODE_SPIRAL_STEP;
+          const r = 104 + Math.sqrt(idxInHub + 0.6) * CARD_SPIRAL_STEP;
           const a = idxInHub * GOLDEN_ANGLE;
-          sx = hubPos.x + Math.cos(a) * r;
-          sy = hubPos.y + Math.sin(a) * r;
-          targetDist = r;
+          sx = hubPos.x + Math.cos(a) * r * 1.24;
+          sy = hubPos.y + Math.sin(a) * r * 0.92;
         }
 
         nodes.push({
@@ -624,8 +598,13 @@ export default function WordGraphView({
           anchorY: sy,
           hubCenterX: hubPos.x,
           hubCenterY: hubPos.y,
-          targetDist,
-          radius: isFocusCenter ? 13 : Math.min(9.5, 4.8 + Math.sqrt(deg) * 1.35),
+          boxW: metrics.boxW,
+          boxH: metrics.boxH,
+          lines: metrics.lines,
+          fontSize: metrics.fontSize,
+          lineHeight: metrics.lineHeight,
+          opticalOffsetY: metrics.opticalOffsetY,
+          radius: isFocusCenter ? 14 : Math.min(10, 5.2 + Math.sqrt(deg) * 1.4),
           degree: deg,
           srsStatus: e.srs?.status || 'new',
         });
@@ -640,16 +619,26 @@ export default function WordGraphView({
       relationsByEntry,
       hubEntries,
     };
-  }, [activeSourceEntries, focusEntryId, showSkeleton, showRoot, showSynonym, showAntonym, showPrep, t]);
+  }, [
+    activeSourceEntries,
+    focusEntryId,
+    showSkeleton,
+    showRoot,
+    showSynonym,
+    showAntonym,
+    showPrep,
+    t,
+    fontsTick,
+  ]);
 
-  // Canvas & Camera Refs
+  // Canvas, Simulation & Camera Refs
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const nodesRef = useRef<GraphNode[]>([]);
-  const linksRef = useRef<GraphLink[]>([]);
+  const simRef = useRef<Simulation<LayoutNode, LayoutLink> | null>(null);
+  const nodesRef = useRef<LayoutNode[]>([]);
+  const linksRef = useRef<LayoutLink[]>([]);
   const adjacencyRef = useRef<Map<string, Set<string>>>(new Map());
   const cameraRef = useRef({ x: 0, y: 0, scale: 1 });
-  const alphaRef = useRef(1);
   const hoveredIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(selectedNodeId);
   const focusIdRef = useRef<string | null>(focusEntryId);
@@ -681,43 +670,79 @@ export default function WordGraphView({
   focusIdRef.current = focusEntryId;
   paletteRef.current = readThemePalette(darkMode);
 
-  // Sync simulation arrays when graphData changes
-  useEffect(() => {
-    nodesRef.current = graphData.nodes.map((n) => ({ ...n }));
-    linksRef.current = graphData.links;
-    adjacencyRef.current = graphData.adjacency;
-    alphaRef.current = 1.0;
-
-    // Auto-fit camera cleanly to initial constellation bounds
+  const fitCameraToNodes = useCallback(() => {
     const el = containerRef.current;
-    if (el && graphData.nodes.length > 0) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const n of graphData.nodes) {
-        if (n.x < minX) minX = n.x;
-        if (n.x > maxX) maxX = n.x;
-        if (n.y < minY) minY = n.y;
-        if (n.y > maxY) maxY = n.y;
-      }
-      const w = Math.max(320, el.clientWidth);
-      const h = Math.max(360, el.clientHeight);
-      const spanX = Math.max(240, maxX - minX + 160);
-      const spanY = Math.max(240, maxY - minY + 160);
-      const fitScale = Math.max(0.22, Math.min(1.35, Math.min(w / spanX, h / spanY)));
-      cameraRef.current = {
-        x: -(minX + maxX) / 2,
-        y: -(minY + maxY) / 2,
-        scale: fitScale,
-      };
+    const list = nodesRef.current;
+    if (!el || list.length === 0) return;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of list) {
+      const halfW = n.boxW * 0.5;
+      const halfH = n.boxH * 0.5;
+      if (n.x - halfW < minX) minX = n.x - halfW;
+      if (n.x + halfW > maxX) maxX = n.x + halfW;
+      if (n.y - halfH < minY) minY = n.y - halfH;
+      if (n.y + halfH > maxY) maxY = n.y + halfH;
     }
-  }, [graphData]);
+    const w = Math.max(320, el.clientWidth);
+    const h = Math.max(360, el.clientHeight);
+    // Reserve breathing room for floating top HUD
+    const spanX = Math.max(260, maxX - minX + 120);
+    const spanY = Math.max(260, maxY - minY + 180);
+    cameraRef.current = {
+      x: -(minX + maxX) / 2,
+      y: -(minY + maxY) / 2 + 18,
+      scale: Math.max(0.18, Math.min(1.25, Math.min(w / spanX, h / spanY))),
+    };
+    renderNowRef.current();
+  }, []);
 
-  // Trigger clean redraw on selection/theme change even when physics is asleep
+  // Build & pre-warm d3-force layout whenever graphData changes
+  useEffect(() => {
+    if (simRef.current) {
+      simRef.current.stop();
+      simRef.current = null;
+    }
+
+    const clonedNodes: LayoutNode[] = graphData.nodes.map((n) => ({ ...n }));
+    const clonedLinks: LayoutLink[] = graphData.links.map((l) => ({
+      ...l,
+      source: l.sourceId,
+      target: l.targetId,
+    }));
+
+    nodesRef.current = clonedNodes;
+    linksRef.current = clonedLinks;
+    adjacencyRef.current = graphData.adjacency;
+
+    if (clonedNodes.length > 0) {
+      simRef.current = createWordGraphSimulation(clonedNodes, clonedLinks, focusEntryId);
+      fitCameraToNodes();
+    } else {
+      renderNowRef.current();
+    }
+
+    return () => {
+      if (simRef.current) {
+        simRef.current.stop();
+      }
+    };
+  }, [graphData, focusEntryId, fitCameraToNodes]);
+
+  // Trigger clean redraw on selection/theme change
   useEffect(() => {
     renderNowRef.current();
   }, [selectedNodeId, darkMode, lang]);
+
+  // Refit smoothly when toggling cinema fullscreen
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      fitCameraToNodes();
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [isFullscreen, fitCameraToNodes]);
 
   const screenToWorld = useCallback((clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -730,14 +755,14 @@ export default function WordGraphView({
     };
   }, []);
 
-  const hitTestNode = useCallback((wx: number, wy: number): GraphNode | null => {
+  const hitTestNode = useCallback((wx: number, wy: number): LayoutNode | null => {
     const cam = cameraRef.current;
     const list = nodesRef.current;
     const nodeById = new Map(list.map((n) => [n.id, n]));
 
-    // 1. Check exact rendered card & hub rectangles first (top-most drawn last!)
+    // 1. Exact rendered Swiss card / hub plaque hit-test (top-most drawn last!)
     const boxes = renderedBoxesRef.current;
-    const boxPad = 4 / Math.max(0.4, cam.scale);
+    const boxPad = 4 / Math.max(0.35, cam.scale);
     for (let i = boxes.length - 1; i >= 0; i--) {
       const b = boxes[i];
       if (wx >= b.x1 - boxPad && wx <= b.x2 + boxPad && wy >= b.y1 - boxPad && wy <= b.y2 + boxPad) {
@@ -746,8 +771,8 @@ export default function WordGraphView({
       }
     }
 
-    // 2. Fallback to dot hit-test for compact nodes in far zoom
-    const hitPad = 9 / Math.max(0.45, cam.scale);
+    // 2. Fallback dot hit-test in far-zoom overview mode
+    const hitPad = 12 / Math.max(0.35, cam.scale);
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i];
       const dx = wx - n.x;
@@ -760,58 +785,24 @@ export default function WordGraphView({
     return null;
   }, []);
 
-  const fitCameraToNodes = useCallback(() => {
-    const el = containerRef.current;
-    const list = nodesRef.current;
-    if (!el || list.length === 0) return;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const n of list) {
-      if (n.x < minX) minX = n.x;
-      if (n.x > maxX) maxX = n.x;
-      if (n.y < minY) minY = n.y;
-      if (n.y > maxY) maxY = n.y;
-    }
-    const w = Math.max(320, el.clientWidth);
-    const h = Math.max(360, el.clientHeight);
-    const spanX = Math.max(220, maxX - minX + 140);
-    const spanY = Math.max(220, maxY - minY + 140);
-    cameraRef.current = {
-      x: -(minX + maxX) / 2,
-      y: -(minY + maxY) / 2,
-      scale: Math.max(0.22, Math.min(1.6, Math.min(w / spanX, h / spanY))),
-    };
-    renderNowRef.current();
-  }, []);
-
-  // Auto-refit camera after toggling fullscreen so constellation fills the viewport
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      fitCameraToNodes();
-    }, 60);
-    return () => window.clearTimeout(id);
-  }, [isFullscreen, fitCameraToNodes]);
-
   const centerOnNode = useCallback((nodeId: string) => {
     const node = nodesRef.current.find((n) => n.id === nodeId);
     if (!node) return;
     cameraRef.current = {
       x: -node.x,
       y: -node.y,
-      scale: Math.max(cameraRef.current.scale, 1.25),
+      scale: Math.max(cameraRef.current.scale, 1.05),
     };
     renderNowRef.current();
   }, []);
 
   const handleZoomBy = useCallback((factor: number) => {
     const cam = cameraRef.current;
-    cam.scale = Math.max(0.2, Math.min(3.4, cam.scale * factor));
+    cam.scale = Math.max(0.16, Math.min(3.2, cam.scale * factor));
     renderNowRef.current();
   }, []);
 
-  // Main Canvas Animation & Lightweight Force-Directed Physics Loop (auto-sleeps when settled!)
+  // Main High-DPI Canvas Renderer + On-Demand Interactive d3-force Ticker
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -826,151 +817,13 @@ export default function WordGraphView({
 
     const resize = () => {
       width = Math.max(300, container.clientWidth);
-      height = Math.max(380, container.clientHeight);
+      height = Math.max(320, container.clientHeight);
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       draw();
-    };
-
-    const stepPhysics = () => {
-      const nodes = nodesRef.current;
-      const links = linksRef.current;
-      const alpha = alphaRef.current;
-      if (alpha < 0.0025 || nodes.length === 0) return false;
-
-      const nodeMap = new Map<string, GraphNode>();
-      for (const n of nodes) nodeMap.set(n.id, n);
-
-      const draggedId = dragRef.current.mode === 'node' ? dragRef.current.nodeId : null;
-      const focusId = focusIdRef.current;
-
-      // 1. Linguistic link springs ONLY (never pull 200 nodes to the same 88px hub ring!)
-      for (const l of links) {
-        if (l.kind === 'skeleton') continue;
-        const a = nodeMap.get(l.source);
-        const b = nodeMap.get(l.target);
-        if (!a || !b) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const desired =
-          l.kind === 'synonym' || l.kind === 'antonym'
-            ? 68
-            : l.kind === 'root'
-            ? 62
-            : 105;
-        const stiffness =
-          l.kind === 'synonym' || l.kind === 'antonym'
-            ? 0.055
-            : l.kind === 'root'
-            ? 0.045
-            : 0.015;
-        const force = (dist - desired) * stiffness * alpha;
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        if (a.kind !== 'hub' && a.id !== draggedId) {
-          a.vx += fx;
-          a.vy += fy;
-        }
-        if (b.kind !== 'hub' && b.id !== draggedId) {
-          b.vx -= fx;
-          b.vy -= fy;
-        }
-      }
-
-      // 2. Soft individual phyllotaxis anchor (keeps each galaxy spacious & balanced!)
-      for (const n of nodes) {
-        if (n.id === draggedId) {
-          n.vx = 0;
-          n.vy = 0;
-          continue;
-        }
-        if (n.kind === 'hub') {
-          n.vx += (n.anchorX - n.x) * 0.2 * alpha;
-          n.vy += (n.anchorY - n.y) * 0.2 * alpha;
-        } else if (n.id === focusId) {
-          n.vx += (0 - n.x) * 0.22 * alpha;
-          n.vy += (0 - n.y) * 0.22 * alpha;
-        } else {
-          // Connected nodes have looser slot pull so root/synonym relatives can cluster tightly;
-          // standalone nodes hold their clean phyllotaxis slot gracefully.
-          const slotPull = n.degree > 0 ? 0.018 : 0.045;
-          n.vx += (n.anchorX - n.x) * slotPull * alpha;
-          n.vy += (n.anchorY - n.y) * slotPull * alpha;
-        }
-
-        n.vx *= 0.8;
-        n.vy *= 0.8;
-        n.x += n.vx;
-        n.y += n.vy;
-      }
-
-      // 3. Hard non-overlapping collision solver (spatial hash grid — O(N), guarantees ZERO overlap!)
-      const cellSize = 64;
-      const grid = new Map<string, GraphNode[]>();
-      for (const n of nodes) {
-        const cx = Math.floor(n.x / cellSize);
-        const cy = Math.floor(n.y / cellSize);
-        const key = `${cx},${cy}`;
-        let bucket = grid.get(key);
-        if (!bucket) {
-          bucket = [];
-          grid.set(key, bucket);
-        }
-        bucket.push(n);
-      }
-
-      for (const n of nodes) {
-        const cx = Math.floor(n.x / cellSize);
-        const cy = Math.floor(n.y / cellSize);
-        for (let ox = -1; ox <= 1; ox++) {
-          for (let oy = -1; oy <= 1; oy++) {
-            const bucket = grid.get(`${cx + ox},${cy + oy}`);
-            if (!bucket) continue;
-            for (const other of bucket) {
-              if (other === n || other.id < n.id) continue;
-              let dx = other.x - n.x;
-              let dy = other.y - n.y;
-              let distSq = dx * dx + dy * dy;
-              const pad = n.kind === 'hub' || other.kind === 'hub' ? 38 : 28;
-              const minDist = n.radius + other.radius + pad;
-              if (distSq < minDist * minDist) {
-                if (distSq < 0.01) {
-                  dx = 1;
-                  dy = 0.5;
-                  distSq = 1.25;
-                }
-                const dist = Math.sqrt(distSq);
-                const overlap = (minDist - dist) * 0.55;
-                const ux = dx / dist;
-                const uy = dy / dist;
-
-                const nPinned = n.kind === 'hub' || n.id === draggedId || n.id === focusId;
-                const oPinned = other.kind === 'hub' || other.id === draggedId || other.id === focusId;
-
-                if (!nPinned && !oPinned) {
-                  n.x -= ux * overlap;
-                  n.y -= uy * overlap;
-                  other.x += ux * overlap;
-                  other.y += uy * overlap;
-                } else if (!nPinned && oPinned) {
-                  n.x -= ux * overlap * 1.8;
-                  n.y -= uy * overlap * 1.8;
-                } else if (nPinned && !oPinned) {
-                  other.x += ux * overlap * 1.8;
-                  other.y += uy * overlap * 1.8;
-                }
-              }
-            }
-          }
-        }
-      }
-
-      alphaRef.current *= 0.965;
-      return true;
     };
 
     const draw = () => {
@@ -985,12 +838,12 @@ export default function WordGraphView({
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Background
+      // 1. Drafting Paper Background
       ctx.fillStyle = p.bg;
       ctx.fillRect(0, 0, width, height);
 
-      // 2. Swiss Drafting Micro-Grid Dots
-      const gridStep = 36 * cam.scale;
+      // 2. Subtle Swiss Micro-Grid Dots
+      const gridStep = 40 * cam.scale;
       if (gridStep >= 14) {
         const offsetX = (((width / 2 + cam.x * cam.scale) % gridStep) + gridStep) % gridStep;
         const offsetY = (((height / 2 + cam.y * cam.scale) % gridStep) + gridStep) % gridStep;
@@ -1002,48 +855,56 @@ export default function WordGraphView({
         }
       }
 
-      // World transform
+      // World Transform
       ctx.translate(width / 2, height / 2);
       ctx.scale(cam.scale, cam.scale);
       ctx.translate(cam.x, cam.y);
 
-      const nodeMap = new Map<string, GraphNode>();
+      const nodeMap = new Map<string, LayoutNode>();
       for (const n of nodes) nodeMap.set(n.id, n);
 
-      // 3. Draw Edges (Skeleton first, then Prep, Root, Synonym, Antonym on top)
+      // Viewport culling bounds in world space
+      const viewHalfW = width / (2 * cam.scale) + 220;
+      const viewHalfH = height / (2 * cam.scale) + 220;
+      const viewMinX = -cam.x - viewHalfW;
+      const viewMaxX = -cam.x + viewHalfW;
+      const viewMinY = -cam.y - viewHalfH;
+      const viewMaxY = -cam.y + viewHalfH;
+
+      // 3. Draw Edges
       for (const l of links) {
-        const a = nodeMap.get(l.source);
-        const b = nodeMap.get(l.target);
+        const a = typeof l.source === 'string' ? nodeMap.get(l.source) : l.source;
+        const b = typeof l.target === 'string' ? nodeMap.get(l.target) : l.target;
         if (!a || !b) continue;
 
         const touchesActive =
-          !activeId || l.source === activeId || l.target === activeId;
+          !activeId || l.sourceId === activeId || l.targetId === activeId;
 
         if (l.kind === 'skeleton') {
-          ctx.globalAlpha = activeId ? (touchesActive ? 0.55 : 0.05) : 0.65;
+          ctx.globalAlpha = activeId ? (touchesActive ? 0.5 : 0.05) : 0.55;
           ctx.strokeStyle = p.skeletonLine;
-          ctx.lineWidth = (touchesActive && activeId ? 1.3 : 0.8) / Math.max(0.7, cam.scale);
+          ctx.lineWidth = (touchesActive && activeId ? 1.4 : 0.9) / Math.max(0.55, cam.scale);
           ctx.setLineDash([]);
         } else if (l.kind === 'synonym') {
-          ctx.globalAlpha = activeId ? (touchesActive ? 0.95 : 0.08) : 0.65;
+          ctx.globalAlpha = activeId ? (touchesActive ? 0.95 : 0.08) : 0.68;
           ctx.strokeStyle = p.accent;
-          ctx.lineWidth = (touchesActive && activeId ? 2.0 : 1.25) / Math.max(0.7, cam.scale);
+          ctx.lineWidth = (touchesActive && activeId ? 2.2 : 1.35) / Math.max(0.55, cam.scale);
           ctx.setLineDash([]);
         } else if (l.kind === 'antonym') {
-          ctx.globalAlpha = activeId ? (touchesActive ? 0.95 : 0.08) : 0.7;
+          ctx.globalAlpha = activeId ? (touchesActive ? 0.95 : 0.08) : 0.72;
           ctx.strokeStyle = p.red;
-          ctx.lineWidth = (touchesActive && activeId ? 2.0 : 1.25) / Math.max(0.7, cam.scale);
-          ctx.setLineDash([5 / Math.max(0.7, cam.scale), 4 / Math.max(0.7, cam.scale)]);
+          ctx.lineWidth = (touchesActive && activeId ? 2.2 : 1.35) / Math.max(0.55, cam.scale);
+          ctx.setLineDash([6 / Math.max(0.55, cam.scale), 4 / Math.max(0.55, cam.scale)]);
         } else if (l.kind === 'root') {
-          ctx.globalAlpha = activeId ? (touchesActive ? 0.9 : 0.07) : 0.48;
+          ctx.globalAlpha = activeId ? (touchesActive ? 0.92 : 0.07) : 0.52;
           ctx.strokeStyle = p.rootGold;
-          ctx.lineWidth = (touchesActive && activeId ? 1.8 : 1.05) / Math.max(0.7, cam.scale);
+          ctx.lineWidth = (touchesActive && activeId ? 1.9 : 1.15) / Math.max(0.55, cam.scale);
           ctx.setLineDash([]);
         } else {
-          ctx.globalAlpha = activeId ? (touchesActive ? 0.85 : 0.06) : 0.38;
+          ctx.globalAlpha = activeId ? (touchesActive ? 0.85 : 0.06) : 0.4;
           ctx.strokeStyle = p.prepTeal;
-          ctx.lineWidth = (touchesActive && activeId ? 1.5 : 0.95) / Math.max(0.7, cam.scale);
-          ctx.setLineDash([2 / Math.max(0.7, cam.scale), 3 / Math.max(0.7, cam.scale)]);
+          ctx.lineWidth = (touchesActive && activeId ? 1.6 : 1.0) / Math.max(0.55, cam.scale);
+          ctx.setLineDash([2.5 / Math.max(0.55, cam.scale), 3.5 / Math.max(0.55, cam.scale)]);
         }
 
         ctx.beginPath();
@@ -1053,121 +914,124 @@ export default function WordGraphView({
       }
       ctx.setLineDash([]);
 
-      // 4. Semantic-Zoom Swiss Architectural Cards & Nodes (ZERO detached floating labels!)
+      // 4. Semantic-Zoom World-Space Swiss Cards (100% overlap-free from d3-force boxCollide!)
       const renderedBoxes: Array<{ id: string; x1: number; y1: number; x2: number; y2: number }> = [];
-      const occupiedScreenBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      const showAllCards =
+        cam.scale >= 0.42 || nodes.length <= 55 || Boolean(focusIdRef.current);
 
-      const overlapsScreen = (x1: number, y1: number, x2: number, y2: number) => {
-        for (let i = 0; i < occupiedScreenBoxes.length; i++) {
-          const b = occupiedScreenBoxes[i];
-          if (x1 < b.x2 && x2 > b.x1 && y1 < b.y2 && y2 > b.y1) return true;
-        }
-        return false;
-      };
-
-      const isCardZoomLevel =
-        cam.scale >= 0.72 || nodes.length <= 36 || Boolean(focusIdRef.current);
-
-      // Helper: draw a crisp 0px Swiss Word Card with Arabic text INSIDE it
       const drawSwissWordCard = (
-        n: GraphNode,
+        n: LayoutNode,
         isPriority: boolean,
         isFocus: boolean,
         dimmed: boolean,
-        checkCollision: boolean
-      ): boolean => {
-        const displayLabel = formatCardLabel(n.label);
-        const screenFont = isPriority
-          ? 16
-          : Math.max(11.5, Math.min(15, 11.5 * Math.pow(cam.scale, 0.35)));
-        const worldFont = screenFont / cam.scale;
-        ctx.font = `${isPriority ? '700' : '600'} ${worldFont}px "Amiri", serif`;
-
-        const textW = ctx.measureText(displayLabel).width;
-        const padX = (isPriority ? 11 : 8) / cam.scale;
-        const padY = (isPriority ? 6 : 4.5) / cam.scale;
-        const cardW = Math.max(36 / cam.scale, textW + padX * 2);
-        const cardH = worldFont + padY * 2;
+        scaleBoost = 1
+      ) => {
+        const cardW = n.boxW * scaleBoost;
+        const cardH = n.boxH * scaleBoost;
         const x1 = n.x - cardW / 2;
         const y1 = n.y - cardH / 2;
 
-        // Screen-space bounding box for overlap culling & visibility
-        const sx1 = width / 2 + (x1 + cam.x) * cam.scale;
-        const sy1 = height / 2 + (y1 + cam.y) * cam.scale;
-        const sx2 = sx1 + cardW * cam.scale;
-        const sy2 = sy1 + cardH * cam.scale;
-
-        if (sx2 < -20 || sx1 > width + 20 || sy2 < -20 || sy1 > height + 20) {
-          return false;
+        if (x1 + cardW < viewMinX || x1 > viewMaxX || y1 + cardH < viewMinY || y1 > viewMaxY) {
+          return;
         }
 
-        const margin = 4;
-        if (
-          checkCollision &&
-          !isPriority &&
-          overlapsScreen(sx1 - margin, sy1 - margin, sx2 + margin, sy2 + margin)
-        ) {
-          return false;
-        }
-
-        occupiedScreenBoxes.push({
-          x1: sx1 - margin,
-          y1: sy1 - margin,
-          x2: sx2 + margin,
-          y2: sy2 + margin,
-        });
         renderedBoxes.push({ id: n.id, x1, y1, x2: x1 + cardW, y2: y1 + cardH });
 
-        ctx.globalAlpha = dimmed ? 0.16 : 1;
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.22 : 1;
 
-        // Focus / Selected subtle outer architectural glow
-        if (isPriority) {
-          const glowPad = 3.5 / cam.scale;
-          ctx.fillStyle = p.accentSoft;
-          ctx.fillRect(x1 - glowPad, y1 - glowPad, cardW + glowPad * 2, cardH + glowPad * 2);
+        // Crisp subtle elevation shadow (keeps cards distinct above crossing edges)
+        if (!dimmed) {
+          ctx.fillStyle = p.cardShadow;
+          const off = (isPriority ? 3.5 : 2) / Math.max(0.75, cam.scale);
+          ctx.fillRect(x1 + off, y1 + off, cardW, cardH);
         }
 
-        // Opaque crisp 0px card body (edges NEVER bleed through Arabic letters!)
-        ctx.fillStyle = isPriority ? p.accent : p.hubBg;
+        // Subtle electric glow for active/selected/focused card
+        if (isPriority) {
+          const glow = 4 / Math.max(0.7, cam.scale);
+          ctx.fillStyle = p.accentSoft;
+          ctx.fillRect(x1 - glow, y1 - glow, cardW + glow * 2, cardH + glow * 2);
+        }
+
+        // Opaque 0px Swiss Architectural Card Fill
+        ctx.fillStyle = isPriority ? p.accent : p.cardFill;
         ctx.fillRect(x1, y1, cardW, cardH);
 
-        // Card hairline border
+        // Crisp Hairline Border
         ctx.strokeStyle = isFocus
           ? p.red
           : isPriority
           ? p.accent
-          : n.srsStatus === 'learning' || n.srsStatus === 'relearning'
-          ? p.red
-          : n.srsStatus === 'review'
-          ? p.ink
-          : p.nodeStroke;
-        ctx.lineWidth = (isPriority || isFocus ? 1.8 : 1.0) / cam.scale;
+          : p.cardBorder;
+        ctx.lineWidth = (isPriority || isFocus ? 1.8 : 1.0) / Math.max(0.65, cam.scale);
         ctx.strokeRect(x1, y1, cardW, cardH);
 
-        // Left/top micro status bar inside card (Kelimat signature Swiss coding)
+        // Clean 2.5px TOP Swiss Status Strip (never crowds RTL Arabic letters on left/right!)
         if (!isPriority) {
-          const barW = 2.5 / cam.scale;
+          const barH = 2.6;
           if (n.srsStatus === 'learning' || n.srsStatus === 'relearning') {
             ctx.fillStyle = p.red;
-            ctx.fillRect(x1, y1, barW, cardH);
+            ctx.fillRect(x1, y1, cardW, barH);
           } else if (n.srsStatus === 'review') {
             ctx.fillStyle = p.ink;
-            ctx.fillRect(x1, y1, barW, cardH);
+            ctx.fillRect(x1, y1, cardW, barH);
           } else if (n.degree > 0) {
             ctx.fillStyle = p.accent;
-            ctx.fillRect(x1, y1, barW, cardH);
+            ctx.fillRect(x1, y1, cardW, barH);
           }
         }
 
-        // Centered Arabic word INSIDE the card
+        // Pixel-Perfect RTL Arabic Typography (Amiri) centered optically inside card
+        ctx.direction = 'rtl';
         ctx.fillStyle = isPriority ? '#FFFFFF' : p.ink;
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(displayLabel, n.x, n.y + 0.5 / cam.scale);
-        return true;
+        ctx.textBaseline = 'alphabetic';
+        const drawFont = n.fontSize * scaleBoost;
+        ctx.font = `${isPriority || isFocus ? '700' : '600'} ${drawFont}px "Amiri", serif`;
+
+        const lines = n.lines;
+        if (lines.length === 1) {
+          ctx.fillText(lines[0], n.x, n.y + n.opticalOffsetY * scaleBoost);
+        } else {
+          const lh = n.lineHeight * scaleBoost;
+          const totalBlockH = lh * (lines.length - 1);
+          const firstLineCenterY = n.y - totalBlockH / 2 + n.opticalOffsetY * scaleBoost;
+          for (let i = 0; i < lines.length; i++) {
+            ctx.fillText(lines[i], n.x, firstLineCenterY + i * lh);
+          }
+        }
+
+        ctx.restore();
       };
 
-      // Step 4A: Draw the 5 Architectural Category Hubs (crisp framed Swiss plaques)
+      const drawDotNode = (n: LayoutNode, dimmed: boolean) => {
+        if (n.x < viewMinX || n.x > viewMaxX || n.y < viewMinY || n.y > viewMaxY) return;
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.16 : 1;
+        const r = Math.max(n.radius, 4.5 / Math.max(0.22, cam.scale));
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        if (n.srsStatus === 'review') {
+          ctx.fillStyle = p.ink;
+          ctx.fill();
+        } else if (n.srsStatus === 'learning' || n.srsStatus === 'relearning') {
+          ctx.fillStyle = p.cardFill;
+          ctx.fill();
+          ctx.strokeStyle = p.red;
+          ctx.lineWidth = 2 / Math.max(0.35, cam.scale);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = p.cardFill;
+          ctx.fill();
+          ctx.strokeStyle = n.degree > 0 ? p.accent : p.cardBorder;
+          ctx.lineWidth = 1.4 / Math.max(0.35, cam.scale);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      // Step 4A: Category Hub Plaques (always legible, gently readable even when zoomed far out!)
       const hubNodes = nodes.filter((n) => n.kind === 'hub');
       for (const n of hubNodes) {
         const isActive = n.id === activeId;
@@ -1175,77 +1039,56 @@ export default function WordGraphView({
         const isNeighbor = Boolean(activeNeighbors && activeNeighbors.has(n.id));
         const dimmed = Boolean(activeId && !isActive && !isNeighbor);
 
-        const titleScreen = Math.max(12, Math.min(15, 13));
-        const countScreen = 10;
-        const titleFont = titleScreen / cam.scale;
-        const countFont = countScreen / cam.scale;
-        ctx.font = `700 ${titleFont}px "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif`;
-        const labelW = ctx.measureText(n.label).width;
-        const plaqueW = Math.max(66 / cam.scale, labelW + 24 / cam.scale);
-        const plaqueH = 38 / cam.scale;
+        // Keep hubs readable at far zoom without getting huge when zoomed in
+        const hubScale = cam.scale < 0.65 ? Math.min(1.65, 0.65 / Math.max(0.25, cam.scale)) : 1;
+        const plaqueW = n.boxW * hubScale;
+        const plaqueH = n.boxH * hubScale;
         const x1 = n.x - plaqueW / 2;
         const y1 = n.y - plaqueH / 2;
 
-        // Reserve hub plaque in screen space so word cards never cover a hub
-        const sx1 = width / 2 + (x1 + cam.x) * cam.scale;
-        const sy1 = height / 2 + (y1 + cam.y) * cam.scale;
-        occupiedScreenBoxes.push({
-          x1: sx1 - 6,
-          y1: sy1 - 6,
-          x2: sx1 + plaqueW * cam.scale + 6,
-          y2: sy1 + plaqueH * cam.scale + 6,
-        });
         renderedBoxes.push({ id: n.id, x1, y1, x2: x1 + plaqueW, y2: y1 + plaqueH });
 
-        ctx.globalAlpha = dimmed ? 0.2 : 1;
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.22 : 1;
 
-        // Solid Gallery Plaque
+        if (!dimmed) {
+          ctx.fillStyle = p.cardShadow;
+          ctx.fillRect(x1 + 3 * hubScale, y1 + 3 * hubScale, plaqueW, plaqueH);
+        }
+
         ctx.fillStyle = isActive || isSelected ? p.accent : p.hubBg;
         ctx.fillRect(x1, y1, plaqueW, plaqueH);
 
-        // Crisp border
         ctx.strokeStyle = isActive || isSelected ? p.accent : p.ink;
-        ctx.lineWidth = 1.4 / cam.scale;
+        ctx.lineWidth = 1.5 * hubScale;
         ctx.strokeRect(x1, y1, plaqueW, plaqueH);
 
-        // Signature top 2.5px Swiss bar (Electric Blue + Signal Red tail!)
+        // Signature top Swiss split bar (80% Electric Blue + 20% Signal Red!)
         if (!isActive && !isSelected) {
-          const topBarH = 2.5 / cam.scale;
+          const topBarH = 3 * hubScale;
           ctx.fillStyle = p.accent;
           ctx.fillRect(x1, y1, plaqueW * 0.8, topBarH);
           ctx.fillStyle = p.red;
           ctx.fillRect(x1 + plaqueW * 0.8, y1, plaqueW * 0.2, topBarH);
         }
 
-        // Hub Title & Count
-        ctx.fillStyle = isActive || isSelected ? '#FFFFFF' : p.ink;
-        ctx.font = `700 ${titleFont}px "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(n.label, n.x, n.y - 5.5 / cam.scale);
+        ctx.fillStyle = isActive || isSelected ? '#FFFFFF' : p.ink;
+        ctx.font = `700 ${14.5 * hubScale}px "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif`;
+        ctx.fillText(n.label, n.x, n.y - 6 * hubScale);
 
         ctx.fillStyle = isActive || isSelected ? 'rgba(255,255,255,0.85)' : p.muted;
-        ctx.font = `600 ${countFont}px "IBM Plex Mono", monospace`;
-        ctx.fillText(n.sublabel || '', n.x, n.y + 9.5 / cam.scale);
+        ctx.font = `600 ${11 * hubScale}px "IBM Plex Mono", monospace`;
+        ctx.fillText(n.sublabel || '', n.x, n.y + 11 * hubScale);
+        ctx.restore();
       }
 
-      // Step 4B: Sort word entries so priority/connected cards claim clear space first
+      // Step 4B: Layer Word Entries (Normal -> Connected Neighbors -> Hovered/Selected/Focused on top!)
       const entryNodes = nodes.filter((n) => n.kind === 'entry');
-      entryNodes.sort((a, b) => {
-        const rank = (n: GraphNode) => {
-          if (n.id === activeId || n.id === selectedIdRef.current || n.id === focusIdRef.current) return 3;
-          if (activeNeighbors && activeNeighbors.has(n.id)) return 2;
-          return 1;
-        };
-        const rDiff = rank(b) - rank(a);
-        if (rDiff !== 0) return rDiff;
-        return b.degree - a.degree;
-      });
-
-      // Draw regular dots / mid-zoom cards first, then priority cards LAST (always on top!)
-      const priorityEntries: GraphNode[] = [];
-      const neighborEntries: GraphNode[] = [];
-      const normalEntries: GraphNode[] = [];
+      const normalEntries: LayoutNode[] = [];
+      const neighborEntries: LayoutNode[] = [];
+      const priorityEntries: LayoutNode[] = [];
 
       for (const n of entryNodes) {
         const isPriority =
@@ -1256,68 +1099,28 @@ export default function WordGraphView({
         else normalEntries.push(n);
       }
 
-      // Reserve priority cards in occupiedScreenBoxes first so normal cards never collide with them!
-      const drawDotNode = (n: GraphNode, dimmed: boolean) => {
-        ctx.globalAlpha = dimmed ? 0.16 : 1;
-        const r = Math.max(n.radius, 3.6 / cam.scale);
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-        if (n.srsStatus === 'review') {
-          ctx.fillStyle = p.ink;
-          ctx.fill();
-        } else if (n.srsStatus === 'learning' || n.srsStatus === 'relearning') {
-          ctx.fillStyle = p.nodeFill;
-          ctx.fill();
-          ctx.strokeStyle = p.red;
-          ctx.lineWidth = 1.8 / cam.scale;
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = p.nodeFill;
-          ctx.fill();
-          ctx.strokeStyle = n.degree > 0 ? p.accent : p.nodeStroke;
-          ctx.lineWidth = 1.25 / cam.scale;
-          ctx.stroke();
-        }
-      };
-
-      // Reserve priority card screen rects ahead of time
-      for (const n of priorityEntries) {
-        const displayLabel = formatCardLabel(n.label);
-        const worldFont = 16 / cam.scale;
-        ctx.font = `700 ${worldFont}px "Amiri", serif`;
-        const textW = ctx.measureText(displayLabel).width;
-        const cardW = Math.max(36 / cam.scale, textW + 22 / cam.scale);
-        const cardH = worldFont + 12 / cam.scale;
-        const sx1 = width / 2 + (n.x - cardW / 2 + cam.x) * cam.scale;
-        const sy1 = height / 2 + (n.y - cardH / 2 + cam.y) * cam.scale;
-        occupiedScreenBoxes.push({
-          x1: sx1 - 6,
-          y1: sy1 - 6,
-          x2: sx1 + cardW * cam.scale + 6,
-          y2: sy1 + cardH * cam.scale + 6,
-        });
-      }
-
-      // Draw normal entries: Swiss Card when zoomed in & space is clear, crisp dot when far out!
+      // Normal entries: STAY AS CARDS (dimmed softly when hovering another card — ZERO hover collapse!)
       for (const n of normalEntries) {
         const dimmed = Boolean(activeId);
-        if (isCardZoomLevel && !dimmed) {
-          const drewCard = drawSwissWordCard(n, false, false, false, true);
-          if (!drewCard) drawDotNode(n, false);
+        if (showAllCards) {
+          drawSwissWordCard(n, false, false, dimmed, 1);
         } else {
           drawDotNode(n, dimmed);
         }
       }
 
-      // Draw active node's direct neighbors as crisp Swiss Cards!
+      // Connected neighbors of active card: always crisp full-opacity Swiss cards
+      const farCardBoost = !showAllCards ? Math.min(1.8, 0.72 / Math.max(0.25, cam.scale)) : 1;
       for (const n of neighborEntries) {
-        const drewCard = drawSwissWordCard(n, false, n.id === focusIdRef.current, false, true);
-        if (!drewCard) drawDotNode(n, false);
+        drawSwissWordCard(n, false, n.id === focusIdRef.current, false, farCardBoost);
       }
 
-      // Draw priority nodes (hovered / selected / focus) LAST on the very top layer!
+      // Hovered / Selected / Focused cards on very top layer
       for (const n of priorityEntries) {
-        drawSwissWordCard(n, true, n.id === focusIdRef.current, false, false);
+        const priorityBoost = !showAllCards
+          ? Math.min(2.0, 0.82 / Math.max(0.25, cam.scale))
+          : 1.06;
+        drawSwissWordCard(n, true, n.id === focusIdRef.current, false, priorityBoost);
       }
 
       renderedBoxesRef.current = renderedBoxes;
@@ -1327,8 +1130,9 @@ export default function WordGraphView({
     renderNowRef.current = draw;
 
     const tick = () => {
-      const moved = stepPhysics();
-      if (moved) {
+      const sim = simRef.current;
+      if (sim && sim.alpha() > 0.008) {
+        sim.tick();
         draw();
       }
       rafId = window.requestAnimationFrame(tick);
@@ -1339,7 +1143,7 @@ export default function WordGraphView({
     ro.observe(container);
     rafId = window.requestAnimationFrame(tick);
 
-    // Non-passive wheel listener for buttery, delta-normalized zoom (smooth on both trackpads & mice!)
+    // Non-passive silky wheel zoom anchored under cursor
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
@@ -1350,16 +1154,14 @@ export default function WordGraphView({
       const worldXBefore = mx / cam.scale - cam.x;
       const worldYBefore = my / cam.scale - cam.y;
 
-      // Normalize across pixel, line, and page wheel modes & clamp spikes
       let delta = e.deltaY;
       if (e.deltaMode === 1) delta *= 20;
       else if (e.deltaMode === 2) delta *= 180;
       const clamped = Math.max(-110, Math.min(110, delta));
 
-      // Gentle exponential zoom: trackpad micro-scroll = ~1%, mouse wheel notch = ~11%
       const sensitivity = e.ctrlKey ? 0.0045 : 0.00115;
       const zoomFactor = Math.exp(-clamped * sensitivity);
-      const nextScale = Math.max(0.2, Math.min(3.4, cam.scale * zoomFactor));
+      const nextScale = Math.max(0.16, Math.min(3.2, cam.scale * zoomFactor));
       cam.scale = nextScale;
       cam.x = mx / nextScale - worldXBefore;
       cam.y = my / nextScale - worldYBefore;
@@ -1374,7 +1176,7 @@ export default function WordGraphView({
     };
   }, []);
 
-  // Pointer & Wheel Handlers (Desktop + Touch)
+  // Pointer & Touch Handlers (Smooth Pan + Live d3-force Dragging)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1424,9 +1226,11 @@ export default function WordGraphView({
       if (node) {
         node.x = w.x;
         node.y = w.y;
-        node.vx = 0;
-        node.vy = 0;
-        alphaRef.current = Math.max(alphaRef.current, 0.25);
+        node.fx = w.x;
+        node.fy = w.y;
+        if (simRef.current) {
+          simRef.current.alpha(0.28);
+        }
         renderNowRef.current();
       }
     }
@@ -1434,6 +1238,18 @@ export default function WordGraphView({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
+    if (drag.mode === 'node' && drag.nodeId) {
+      const node = nodesRef.current.find((n) => n.id === drag.nodeId);
+      if (node && node.kind !== 'hub' && node.id !== focusIdRef.current) {
+        // Keep dragged card gracefully where user dropped it if moved, letting neighbors stay clear
+        if (drag.moved) {
+          node.anchorX = node.x;
+          node.anchorY = node.y;
+        }
+        node.fx = null;
+        node.fy = null;
+      }
+    }
     if (!drag.moved) {
       const w = screenToWorld(e.clientX, e.clientY);
       const hit = hitTestNode(w.x, w.y);
@@ -1468,7 +1284,7 @@ export default function WordGraphView({
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const dist = Math.hypot(dx, dy) || 1;
       const ratio = dist / pinchRef.current.dist;
-      cameraRef.current.scale = Math.max(0.2, Math.min(3.4, pinchRef.current.scale * ratio));
+      cameraRef.current.scale = Math.max(0.16, Math.min(3.2, pinchRef.current.scale * ratio));
       renderNowRef.current();
     }
   };
@@ -1477,7 +1293,6 @@ export default function WordGraphView({
     pinchRef.current = null;
   };
 
-  // Resolve selected entry or hub for the floating Pop-up Görüntüleyici
   const selectedEntry =
     selectedNodeId && !selectedNodeId.startsWith('hub:')
       ? graphData.entryById.get(selectedNodeId) || null
@@ -1499,25 +1314,27 @@ export default function WordGraphView({
 
   if (allEntries.length === 0) {
     return (
-      <div className="border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] p-12 sm:p-16 text-center bg-[var(--bg-elevated)]">
-        <div dir="rtl" className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
-          شَبَكَةُ الْكَلِمَات
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="max-w-lg w-full border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] p-12 sm:p-16 text-center bg-[var(--bg-elevated)]">
+          <div dir="rtl" className="font-arabic text-4xl font-bold text-[var(--text-primary)]">
+            شَبَكَةُ الْكَلِمَات
+          </div>
+          <p className="mt-3 font-display text-lg font-semibold text-[var(--text-primary)]">
+            {t('graphEmptyTitle')}
+          </p>
+          <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md mx-auto">
+            {t('graphEmptyDesc')}
+          </p>
+          {onCreateNew && (
+            <button
+              type="button"
+              onClick={onCreateNew}
+              className="mt-6 h-10 px-5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold transition-colors"
+            >
+              {t('addFirstWord')}
+            </button>
+          )}
         </div>
-        <p className="mt-3 font-display text-lg font-semibold text-[var(--text-primary)]">
-          {t('graphEmptyTitle')}
-        </p>
-        <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md mx-auto">
-          {t('graphEmptyDesc')}
-        </p>
-        {onCreateNew && (
-          <button
-            type="button"
-            onClick={onCreateNew}
-            className="mt-6 h-10 px-5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold transition-colors"
-          >
-            {t('addFirstWord')}
-          </button>
-        )}
       </div>
     );
   }
@@ -1527,158 +1344,13 @@ export default function WordGraphView({
       className={
         isFullscreen
           ? 'fixed inset-0 z-[35] bg-[var(--bg-app)] flex flex-col pt-safe pb-safe'
-          : 'space-y-4'
+          : 'relative w-full flex-1 min-h-0 flex flex-col bg-[var(--bg-app)] overflow-hidden'
       }
     >
-      {/* Editorial Header & Layer Toggles */}
-      <div
-        className={
-          isFullscreen
-            ? 'px-4 sm:px-6 py-3 bg-[var(--bg-elevated)] border-b border-[var(--border-strong)] flex flex-wrap items-center justify-between gap-3 shrink-0'
-            : 'flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[var(--border-strong)]'
-        }
-      >
-        <div className={isFullscreen ? 'flex items-baseline gap-3 flex-wrap' : ''}>
-          <h1
-            className={
-              isFullscreen
-                ? 'font-display text-lg font-bold tracking-[-0.02em] leading-tight text-[var(--text-primary)]'
-                : 'font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]'
-            }
-          >
-            {t('graphTitle')}
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] font-mono-swiss">
-            {t('graphSubtitle', {
-              nodes: graphData.nodes.filter((n) => n.kind === 'entry').length,
-              links: graphData.links.length,
-            })}
-            {linguisticLinkCount > 0 ? ` (${linguisticLinkCount})` : ''}
-          </p>
-        </div>
-
-        {/* Layer Filter Pills + Fullscreen Toggle */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              {
-                id: 'skeleton',
-                label: t('graphLayerSkeleton'),
-                active: showSkeleton,
-                toggle: () => setShowSkeleton((v) => !v),
-                swatch: 'bg-[var(--text-muted)]',
-              },
-              {
-                id: 'root',
-                label: t('graphLayerRoot'),
-                active: showRoot,
-                toggle: () => setShowRoot((v) => !v),
-                swatch: 'bg-[#B47A14] dark:bg-[#D9A441]',
-              },
-              {
-                id: 'synonym',
-                label: t('graphLayerSynonym'),
-                active: showSynonym,
-                toggle: () => setShowSynonym((v) => !v),
-                swatch: 'bg-[var(--accent)]',
-              },
-              {
-                id: 'antonym',
-                label: t('graphLayerAntonym'),
-                active: showAntonym,
-                toggle: () => setShowAntonym((v) => !v),
-                swatch: 'bg-[var(--signal-red)]',
-              },
-              {
-                id: 'prep',
-                label: t('graphLayerPrep'),
-                active: showPrep,
-                toggle: () => setShowPrep((v) => !v),
-                swatch: 'bg-[#0F766E] dark:bg-[#2DD4BF]',
-              },
-            ] as const
-          ).map((layer) => (
-            <button
-              key={layer.id}
-              type="button"
-              onClick={layer.toggle}
-              aria-pressed={layer.active}
-              className={`h-8 px-2.5 text-xs font-medium border inline-flex items-center gap-1.5 transition-colors ${
-                layer.active
-                  ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 shrink-0 ${layer.active ? layer.swatch : 'bg-[var(--border-subtle)]'}`}
-                aria-hidden="true"
-              />
-              {layer.label}
-            </button>
-          ))}
-
-          <button
-            type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
-            className={`h-8 px-2.5 text-xs font-medium border inline-flex items-center gap-1.5 transition-colors ${
-              isFullscreen
-                ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--border-strong)]'
-                : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
-            }`}
-            title={isFullscreen ? t('graphExitFullscreen') : t('graphFullscreen')}
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
-            ) : (
-              <Expand className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">
-              {isFullscreen ? t('graphExitFullscreen') : t('graphFullscreen')}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Focused Word Banner (when jumped via "Ağda Gör" or "Komşulara Odaklan") */}
-      {focusEntry && (
-        <div
-          className={`px-4 py-2.5 bg-[var(--bg-elevated)] border-s-2 border-s-[var(--accent)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
-            isFullscreen ? 'border-b border-b-[var(--border-subtle)]' : 'border border-[var(--accent)]'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-mono-swiss text-[11px] uppercase tracking-wider text-[var(--accent-text)] font-semibold">
-              {t('graphFocusModeLabel')}
-            </span>
-            <span dir="rtl" className="font-arabic text-xl font-bold text-[var(--text-primary)]">
-              {focusEntry.word}
-            </span>
-            <span className="text-[var(--text-secondary)]">({focusEntry.meaning})</span>
-            <span className="font-mono-swiss text-[11px] px-1.5 py-0.5 bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-              {t('graphNeighborsCount', {
-                count: Math.max(0, graphData.nodes.filter((n) => n.kind === 'entry').length - 1),
-              })}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onFocusEntry(null)}
-            className="h-8 px-3 border border-[var(--border-strong)] bg-[var(--bg-app)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            {t('graphBackToGlobal')}
-          </button>
-        </div>
-      )}
-
-      {/* Interactive Constellation Stage */}
+      {/* FULL-VIEWPORT EDGE-TO-EDGE INTERACTIVE CONSTELLATION STAGE */}
       <div
         ref={containerRef}
-        className={
-          isFullscreen
-            ? 'relative w-full flex-1 min-h-0 bg-[var(--bg-app)] overflow-hidden select-none'
-            : 'relative w-full h-[66vh] min-h-[460px] max-h-[760px] border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-app)] overflow-hidden select-none'
-        }
+        className="relative w-full flex-1 min-h-0 bg-[var(--bg-app)] overflow-hidden select-none"
       >
         <canvas
           ref={canvasRef}
@@ -1698,11 +1370,136 @@ export default function WordGraphView({
           className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"
         />
 
-        {/* Top-End Zoom & Fit Controls */}
-        <div className="absolute top-3 end-3 flex flex-col border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)]/95">
+        {/* FLOATING TOP-START SWISS HUD: Title, Counts & Layer Toggles */}
+        <div className="absolute top-2.5 sm:top-3 start-[max(0.75rem,var(--safe-left))] end-[calc(3.25rem+var(--safe-right))] lg:end-auto z-10 flex flex-col gap-2 pointer-events-none">
+          <div className="pointer-events-auto inline-flex flex-wrap items-center gap-2 px-2.5 sm:px-3 py-1.5 lg:py-2 bg-[var(--bg-elevated)]/92 backdrop-blur-sm border border-[var(--border-strong)] shadow-sm">
+            <div className="flex items-baseline gap-2 lg:gap-2.5 lg:pe-2 lg:border-e border-[var(--border-subtle)]">
+              <h1 className="font-display text-sm lg:text-base font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                {t('graphTitle')}
+              </h1>
+              <span className="font-mono-swiss text-[11px] text-[var(--text-secondary)]">
+                {t('graphSubtitle', {
+                  nodes: graphData.nodes.filter((n) => n.kind === 'entry').length,
+                  links: graphData.links.length,
+                })}
+                {linguisticLinkCount > 0 ? ` (${linguisticLinkCount})` : ''}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileLayersOpen((v) => !v)}
+              aria-expanded={mobileLayersOpen}
+              className={`lg:hidden ms-auto h-7 px-2 text-[11px] font-medium border inline-flex items-center gap-1.5 transition-colors ${
+                mobileLayersOpen
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
+              <span>{t('graphFiltersToggle')}</span>
+              <span className="font-mono-swiss text-[10px] opacity-80">{activeLayerCount}/5</span>
+            </button>
+
+            <div
+              className={`${
+                mobileLayersOpen ? 'flex' : 'hidden'
+              } lg:flex flex-wrap items-center gap-1 pt-1.5 lg:pt-0 w-full lg:w-auto border-t lg:border-t-0 border-[var(--border-subtle)]`}
+            >
+              {(
+                [
+                  {
+                    id: 'skeleton',
+                    label: t('graphLayerSkeleton'),
+                    active: showSkeleton,
+                    toggle: () => setShowSkeleton((v) => !v),
+                    swatch: 'bg-[var(--text-muted)]',
+                  },
+                  {
+                    id: 'root',
+                    label: t('graphLayerRoot'),
+                    active: showRoot,
+                    toggle: () => setShowRoot((v) => !v),
+                    swatch: 'bg-[#B47A14] dark:bg-[#D9A441]',
+                  },
+                  {
+                    id: 'synonym',
+                    label: t('graphLayerSynonym'),
+                    active: showSynonym,
+                    toggle: () => setShowSynonym((v) => !v),
+                    swatch: 'bg-[var(--accent)]',
+                  },
+                  {
+                    id: 'antonym',
+                    label: t('graphLayerAntonym'),
+                    active: showAntonym,
+                    toggle: () => setShowAntonym((v) => !v),
+                    swatch: 'bg-[var(--signal-red)]',
+                  },
+                  {
+                    id: 'prep',
+                    label: t('graphLayerPrep'),
+                    active: showPrep,
+                    toggle: () => setShowPrep((v) => !v),
+                    swatch: 'bg-[#0F766E] dark:bg-[#2DD4BF]',
+                  },
+                ] as const
+              ).map((layer) => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  onClick={layer.toggle}
+                  aria-pressed={layer.active}
+                  className={`h-7 px-2 text-[11px] font-medium border inline-flex items-center gap-1.5 transition-colors ${
+                    layer.active
+                      ? 'border-[var(--border-strong)] bg-[var(--bg-app)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-subtle)] bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 shrink-0 ${layer.active ? layer.swatch : 'bg-[var(--border-subtle)]'}`}
+                    aria-hidden="true"
+                  />
+                  {layer.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Floating Focus Banner (when inspecting a word's neighborhood) */}
+          {focusEntry && (
+            <div className="pointer-events-auto px-3 py-2 bg-[var(--bg-elevated)]/95 backdrop-blur-sm border border-[var(--accent)] border-s-[3px] flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm max-w-xl">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono-swiss text-[10px] uppercase tracking-wider text-[var(--accent-text)] font-semibold">
+                  {t('graphFocusModeLabel')}
+                </span>
+                <span dir="rtl" className="font-arabic text-lg font-bold text-[var(--text-primary)]">
+                  {focusEntry.word}
+                </span>
+                <span className="text-[var(--text-secondary)]">({focusEntry.meaning})</span>
+                <span className="font-mono-swiss text-[10px] px-1.5 py-0.5 bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                  {t('graphNeighborsCount', {
+                    count: Math.max(0, graphData.nodes.filter((n) => n.kind === 'entry').length - 1),
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onFocusEntry(null)}
+                className="h-7 px-2.5 border border-[var(--border-strong)] bg-[var(--bg-app)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                {t('graphBackToGlobal')}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* FLOATING TOP-END ZOOM, FIT & CINEMA FULLSCREEN CONTROLS */}
+        <div className="absolute top-2.5 sm:top-3 end-[max(0.75rem,var(--safe-right))] z-10 flex flex-col border border-[var(--border-strong)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 backdrop-blur-sm shadow-sm">
           <button
             type="button"
-            onClick={() => handleZoomBy(1.16)}
+            onClick={() => handleZoomBy(1.18)}
             className="h-8 w-8 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
             title={t('graphZoomIn')}
             aria-label={t('graphZoomIn')}
@@ -1711,7 +1508,7 @@ export default function WordGraphView({
           </button>
           <button
             type="button"
-            onClick={() => handleZoomBy(0.86)}
+            onClick={() => handleZoomBy(0.84)}
             className="h-8 w-8 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
             title={t('graphZoomOut')}
             aria-label={t('graphZoomOut')}
@@ -1730,7 +1527,11 @@ export default function WordGraphView({
           <button
             type="button"
             onClick={() => setIsFullscreen((v) => !v)}
-            className="h-8 w-8 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:bg-[var(--bg-surface)] transition-colors"
+            className={`h-8 w-8 flex items-center justify-center transition-colors ${
+              isFullscreen
+                ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:bg-[var(--bg-surface)]'
+            }`}
             title={isFullscreen ? t('graphExitFullscreen') : t('graphFullscreen')}
             aria-label={isFullscreen ? t('graphExitFullscreen') : t('graphFullscreen')}
           >
@@ -1742,14 +1543,14 @@ export default function WordGraphView({
           </button>
         </div>
 
-        {/* Subtle Bottom-Start Legend & Hint */}
-        <div className="hidden sm:flex absolute bottom-3 start-3 items-center gap-3 px-3 py-1.5 bg-[var(--bg-elevated)]/92 border border-[var(--border-subtle)] font-mono-swiss text-[10px] text-[var(--text-secondary)] pointer-events-none">
+        {/* SUBTLE BOTTOM-START LEGEND & HINT */}
+        <div className="hidden lg:flex [@media(max-height:520px)]:hidden absolute bottom-3 start-[max(0.75rem,var(--safe-left))] items-center gap-3 px-3 py-1.5 bg-[var(--bg-elevated)]/90 backdrop-blur-sm border border-[var(--border-subtle)] font-mono-swiss text-[10px] text-[var(--text-secondary)] pointer-events-none">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[var(--text-primary)]" />
+            <span className="w-3 h-[3px] bg-[var(--text-primary)]" />
             {t('graphLegendReviewed')}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full border border-[var(--accent)] bg-[var(--bg-elevated)]" />
+            <span className="w-3 h-[3px] bg-[var(--accent)]" />
             {t('graphLegendNew')}
           </span>
           <span className="text-[var(--border-strong)]">|</span>
@@ -1761,22 +1562,22 @@ export default function WordGraphView({
           <aside
             role="dialog"
             aria-label={selectedEntry.word}
-            className="absolute inset-x-3 bottom-3 sm:inset-x-auto sm:end-3 sm:bottom-3 sm:w-[370px] max-h-[82%] bg-[var(--bg-elevated)] border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-strong)] border-b-[var(--border-strong)] shadow-xl flex flex-col overflow-hidden z-20"
+            className="absolute inset-x-3 bottom-3 sm:inset-x-auto sm:end-[max(0.75rem,var(--safe-right))] sm:bottom-3 sm:w-[340px] md:w-[370px] max-h-[62%] sm:max-h-[calc(100%-24px)] bg-[var(--bg-elevated)] border-t-2 border-t-[var(--accent)] border-x border-b border-x-[var(--border-strong)] border-b-[var(--border-strong)] shadow-xl flex flex-col overflow-hidden z-20"
           >
-            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+            <div className="px-4 py-3 [@media(max-height:520px)]:py-2 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 font-mono-swiss text-[10px] text-[var(--text-muted)]">
                   <span>{selectedEntry.dateKey}</span>
                   <span>/</span>
                   <span>{getSRSStatusLabel(selectedEntry.srs?.status, lang)}</span>
                 </div>
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug">
+                <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug min-w-0 break-words">
                     {selectedEntry.meaning}
                   </div>
                   <div
                     dir="rtl"
-                    className="font-arabic text-2xl font-bold text-[var(--accent-text)] shrink-0 leading-snug"
+                    className="font-arabic text-xl sm:text-2xl font-bold text-[var(--accent-text)] break-words leading-snug max-w-full"
                   >
                     {selectedEntry.word}
                   </div>
@@ -1792,8 +1593,7 @@ export default function WordGraphView({
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto space-y-3 text-xs flex-1">
-              {/* Tags + Root + Forms */}
+            <div className="p-4 overflow-y-auto overscroll-contain space-y-3 text-xs flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 {(selectedEntry.typeTags || []).map((tag) => (
                   <span
@@ -1830,7 +1630,6 @@ export default function WordGraphView({
                 </div>
               )}
 
-              {/* Connected Neighbors (Clickable to jump right across the graph!) */}
               {selectedRelations && (
                 <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] font-semibold">
@@ -1925,7 +1724,6 @@ export default function WordGraphView({
                 </div>
               )}
 
-              {/* First Context Preview */}
               {selectedEntry.contexts && selectedEntry.contexts.length > 0 && (
                 <div className="pt-2 border-t border-[var(--border-subtle)]">
                   <div className="font-mono-swiss text-[10px] text-[var(--text-muted)] mb-1">
@@ -1953,8 +1751,7 @@ export default function WordGraphView({
               )}
             </div>
 
-            {/* Popup Action Footer */}
-            <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-app)] flex items-center gap-2">
+            <div className="px-4 py-2.5 [@media(max-height:520px)]:py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-app)] flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onOpenDetailCard(selectedEntry.id)}
@@ -1988,7 +1785,7 @@ export default function WordGraphView({
           <aside
             role="dialog"
             aria-label={t(HUB_LABEL_KEYS[selectedHubKind])}
-            className="absolute inset-x-3 bottom-3 sm:inset-x-auto sm:end-3 sm:bottom-3 sm:w-[340px] max-h-[70%] bg-[var(--bg-elevated)] border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-strong)] border-b-[var(--border-strong)] shadow-xl flex flex-col overflow-hidden z-20"
+            className="absolute inset-x-3 bottom-3 sm:inset-x-auto sm:end-[max(0.75rem,var(--safe-right))] sm:bottom-3 sm:w-[340px] max-h-[58%] sm:max-h-[calc(100%-24px)] bg-[var(--bg-elevated)] border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-strong)] border-b-[var(--border-strong)] shadow-xl flex flex-col overflow-hidden z-20"
           >
             {(() => {
               const list = graphData.hubEntries.get(selectedHubKind) || [];
@@ -2013,7 +1810,7 @@ export default function WordGraphView({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="p-4 overflow-y-auto space-y-2">
+                  <div className="p-4 overflow-y-auto overscroll-contain space-y-2">
                     <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
                       {t('graphHubSampleWords')}
                     </div>

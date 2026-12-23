@@ -1,6 +1,6 @@
 import type { PressSource, WordEntry } from '../types/kelimat';
 import { getTodayDateKey, stripHarakat } from '../utils/arabic';
-import { normalizeTypeTags } from '../utils/normalizeEntry';
+import { normalizeTypeTags, sanitizeEntryContexts } from '../utils/normalizeEntry';
 import { normalizeSRS } from '../utils/srs';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -106,7 +106,7 @@ function rowToWordEntry(
     prepositionUsages: Array.isArray(row.preposition_usages) ? row.preposition_usages : [],
     synonyms: Array.isArray(row.synonyms) ? row.synonyms.map(String) : [],
     antonyms: Array.isArray(row.antonyms) ? row.antonyms.map(String) : [],
-    contexts: Array.isArray(row.contexts) ? row.contexts : [],
+    contexts: sanitizeEntryContexts(row.contexts),
     youtubeClips: Array.isArray(row.youtube_clips) ? row.youtube_clips : [],
     audioUrl: resolvedAudioUrl,
     audioPath: row.audio_path || undefined,
@@ -136,7 +136,7 @@ function entryToRow(userId: string, entry: WordEntry): EntryRow {
     preposition_usages: Array.isArray(entry.prepositionUsages) ? entry.prepositionUsages : [],
     synonyms: Array.isArray(entry.synonyms) ? entry.synonyms : [],
     antonyms: Array.isArray(entry.antonyms) ? entry.antonyms : [],
-    contexts: Array.isArray(entry.contexts) ? entry.contexts : [],
+    contexts: sanitizeEntryContexts(entry.contexts),
     youtube_clips: Array.isArray(entry.youtubeClips) ? entry.youtubeClips : [],
     srs: normalizeSRS(entry.srs),
     image_url: entry.imagePath ? null : entry.imageUrl || null,

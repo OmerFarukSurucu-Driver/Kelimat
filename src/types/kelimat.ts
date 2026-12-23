@@ -1,6 +1,6 @@
 export type SRSStatus = 'new' | 'learning' | 'review' | 'relearning';
 export type SRSRating = 'again' | 'hard' | 'good' | 'easy';
-export type ActiveTab = 'daily' | 'tags' | 'graph' | 'anki';
+export type ActiveTab = 'daily' | 'tags' | 'graph' | 'review';
 
 export interface SRSState {
   status: SRSStatus;
@@ -9,9 +9,9 @@ export interface SRSState {
   easeFactor: number;
   reps: number;
   lapses: number;
-  /** Current step index within Anki learning/relearning steps (0-based) */
+  /** Current step index within Kelimat learning/relearning steps (0-based) */
   stepIndex?: number;
-  /** Interval before a lapse so relearning recovers proportionally (Anki lapse rule) */
+  /** Interval before a lapse so relearning recovers proportionally */
   prevInterval?: number;
   /** Timestamp of the last review (used for daily new-card quota & study stats) */
   lastReviewedAt?: number;
@@ -85,7 +85,7 @@ export interface DueStats {
   newCount: number;
   /** Total unseen new cards across the whole deck */
   totalNewCount: number;
-  /** Learning + relearning cards due now (or within Anki 20-min learn-ahead window) */
+  /** Learning + relearning cards due now (or within the 20-min learn-ahead window) */
   learningCount: number;
   /** Learning + relearning cards whose timer has strictly elapsed (nextReview <= now) */
   learningDueNow: number;

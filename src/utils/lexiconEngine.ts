@@ -675,37 +675,22 @@ export function buildUnifiedLexiconPrompt(params: {
    - "morphology.root": "", "morphology.forms": "", "prepositionUsages": [].`;
   }
 
-  // Entry-kind-specific Rule 3 (Context Priority: Live Media FIRST, then Book/Literature/Fusha AI fallback!)
+  // Entry-kind-specific Rule 3 (Fast, high-quality Fusha / press-style & literary examples)
   let contextRule = '';
   if (kind === 'dua') {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (DUA / NEZAKET):
-   - Haber/gazete arama! Günlük Fusha konuşmada bu ifadenin geçtiği durum + karşı cevabı içeren 2 adet KISA (1-2 cümle, max ~25 kelime) harekeli Fusha DİYALOG örneği yaz.
-   - "source": "Fusha Diyalog", "url": "", "note": Hangi durumda söylendiği ve cevabın Türkçe anlamı.`;
-  } else if (preFetchedContexts.length >= 2) {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCELİK: CANLI BASIN):
-   - Yukarıda canlı Arap basınından çekilen GERÇEK haber cümlelerini ve gerçek URL'lerini AYNEN koru! Her biri için "note" alanına kısa Türkçe kullanım notu yaz.`;
-  } else if (kind === 'mesel') {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (MESEL — ÖNCE GOOGLE ARAMA İLE CANLI MEDYA, YOKSA EDEBİYAT/HİTABET):
-   - ${
-     allowWebSearch
-       ? 'MUTLAKA Google Arama (google_search) aracını kullan! BU MESELİN TAMAMININ (sadece içindeki bir fiilin değil!) güncel Arap basınında veya köşe yazılarında geçtiği 2 gerçek, kısa cümle bul. '
-       : ''
-   }Aramada meselin TAMAMI medyada çıkmazsa, Arapça edebiyat kitapları, hikâye/hitabet metinleri veya köşe yazısı üslubunda MESELİN TAMAMINI içeren 2 adet KISA (1-2 cümle, max ~30 kelime) örnek yaz.
-   - Gerçek haber bulduğunda "source" alanına gazete adını ve "url" alanına bulduğun gerçek makale linkini yaz. Yalnızca kitap/Fusha üretiminde "url": "" bırakıp "source": "Edebiyat Kitabı" veya "Fusha Kullanım" yaz.`;
-  } else if (kind === 'kalip' || kind === 'tabir') {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (${kind === 'kalip' ? 'KALIP' : 'TABİR'} — ÖNCE GOOGLE ARAMA İLE CANLI MEDYA):
-   - ${
-     allowWebSearch
-       ? 'MUTLAKA Google Arama (google_search) aracını kullan! BU İFADENİN TAMAMININ güncel Arapça haber sitelerinde (El-Cezire, Şarku\'l-Evsat, BBC Arabic, El-Arabi el-Cedid, Sky News Arabia, El-Arabiye, France 24 Arabic vb.) bizzat geçtiği 2-3 GERÇEK, kısa haber cümlesi bul; her birine gerçek gazete adını ("source") ve makale tarihini ("date") yaz. '
-       : ''
-   }Yalnızca Google Arama'da ifadenin TAMAMI hiç bulunamazsa edebiyat, iktisat veya hukuk kitaplarından KISA (1-2 cümle) 2 bağlam yazıp "url": "" bırak.`;
+    contextRule = `3. BAĞLAM ÖRNEKLERİ (DUA / NEZAKET — ZORUNLU 2 ÖRNEK):
+   - Günlük Fusha konuşmada bu ifadenin geçtiği durum + karşı cevabı içeren TAM 2 adet KISA (1-2 cümle, max ~25 kelime) harekeli Fusha DİYALOG örneği yaz.
+   - "source": "Fusha Diyalog", "url": "", "note": Hangi durumda söylendiği ve cevabın anlamı.`;
   } else {
-    contextRule = `3. BAĞLAM ÖRNEKLERİ (ÖNCE GOOGLE ARAMA İLE CANLI ARAP BASINI — ZORUNLU!):
-   - ${
-     allowWebSearch
-       ? 'MUTLAKA Google Arama (google_search) aracını kullan! Hedef Arapça kelimenin (sabit harf-i ceri varsa onunla birlikte, isimse tekil/çoğul hâliyle, fiilse mazi/muzari/masdar çekimiyle) güncel Arapça gazete/haber makalelerinde (El-Cezire, Şarku\'l-Evsat, BBC Arabic, El-Arabi el-Cedid, Sky News Arabia, El-Arabiye, France 24 Arabic, Eş-Şark vb.) bizzat geçtiği 2-3 GERÇEK, kısa haber cümlesi bul! Her örnekte "source" gazetenin adı, "date" haber tarihi (GG.AA.YYYY) olsun. '
-       : ''
-   }Yalnızca kelime son derece nadir/arkaik olup güncel medyada hiç geçmiyorsa edebiyat, iktisat veya hukuk kitaplarından KISA (1-2 cümle) bağlam yazıp "url": "" bırak.`;
+    contextRule = `3. BAĞLAM ÖRNEKLERİ (ZORUNLU — HER ZAMAN TAM 2 ÖRNEK ÜRET!):
+   - "contexts" dizisini ASLA boş bırakma! Hedef kelimeyi/ifadeyi${
+     kind === 'mesel' || kind === 'kalip' || kind === 'tabir'
+       ? ' (ifadenin TAMAMINI eksiksiz biçimde!)'
+       : ' (sabit harf-i ceri varsa onunla birlikte)'
+   } doğal, akıcı ve doğru biçimde kullanan TAM 2 adet KISA (12–28 kelime) harekeli Fusha Arapça örnek cümle yaz:
+     * 1. örnek: Güncel Arap basını / haber üslubunda ("source": "Fusha Kullanım").
+     * 2. örnek: Edebiyat, iktisat, hukuk veya akademik kitap üslubunda ("source": "Edebiyat Kitabı" veya "Fusha Kullanım").
+   - Tüm örneklerde "url": "" bırak, "category" alanına uygun alanı (Basın/Siyaset/Ekonomi/Hukuk/Edebiyat/Akademik) ve "note" alanına kısa kullanım notu ekle.`;
   }
 
   return `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını araştırmacısısın.
@@ -745,6 +730,49 @@ YALNIZCA geçerli JSON döndür:
       "url": "",
       "note": ""
     }
+  ]
+}`;
+}
+
+/**
+ * Lightweight, ~1-second prompt when the user clicks "Yeni Örnek Üret" on a word card.
+ * Generates 2 fresh, distinct Fusha Arabic example sentences in strict JSON.
+ */
+export function buildFreshContextsPrompt(params: {
+  word: string;
+  meaning?: string;
+  forms?: string;
+  classification: EntryClassification;
+  uiLang?: 'tr' | 'en' | 'ar';
+}): string {
+  const { word, meaning = '', forms = '', classification, uiLang = 'tr' } = params;
+  const isDua = classification.kind === 'dua';
+  const noteLang =
+    uiLang === 'en'
+      ? 'Write "note" in concise English.'
+      : uiLang === 'ar'
+      ? 'اكتب حقل "note" بالعربية الفصحى المختصرة.'
+      : 'Her örnekte "note" alanına kısa Türkçe kullanım notu yaz.';
+
+  return `Sen uzman bir Arapça dilbilimci ve üslupçusun.
+Kelime/İfade: "${word}"${meaning ? ` (Anlam: ${meaning})` : ''}${forms ? ` | Çekimler: ${forms}` : ''}
+
+GÖREV:
+- ${
+    isDua
+      ? 'Günlük Fusha konuşmada bu ifadenin geçtiği durum + karşı cevabı içeren TAM 2 farklı, kısa harekeli Fusha DİYALOG örneği yaz ("source": "Fusha Diyalog").'
+      : `Bu kelimeyi/ifadeyi${
+          classification.isMultiWord ? ' (ifadenin TAMAMINI eksiksiz biçimde!)' : ''
+        } doğal, akıcı ve doğru biçimde kullanan TAM 2 farklı, kısa (12–28 kelime) harekeli Fusha Arapça örnek cümle yaz (biri güncel haber/basın üslubunda, biri edebiyat/akademik/kitap üslubunda olsun).`
+  }
+- "url" her zaman "" olsun; "source" için "${isDua ? 'Fusha Diyalog' : 'Fusha Kullanım'}" veya "Edebiyat Kitabı" yaz.
+- "category" için şunlardan birini seç: Basın, Siyaset, Ekonomi, Hukuk, Edebiyat, Akademik.
+- ${noteLang}
+
+YALNIZCA geçerli JSON döndür:
+{
+  "contexts": [
+    { "sentence": "", "source": "", "category": "", "date": "", "url": "", "note": "" }
   ]
 }`;
 }

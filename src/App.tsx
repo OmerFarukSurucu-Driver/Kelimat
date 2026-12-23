@@ -13,6 +13,7 @@ import {
   Download,
   Layers,
   LogOut,
+  Menu,
   Moon,
   Plus,
   RefreshCw,
@@ -71,7 +72,7 @@ import {
 } from './utils/srs';
 
 // Code-split heavy views and modals for faster initial load
-const AnkiReviewView = lazy(() => import('./components/AnkiReviewView'));
+const SpacedReviewView = lazy(() => import('./components/SpacedReviewView'));
 const WordGraphView = lazy(() => import('./components/WordGraphView'));
 const DetailIndexCardModal = lazy(() => import('./components/DetailIndexCardModal'));
 const EntryFormModal = lazy(() => import('./components/EntryFormModal'));
@@ -135,6 +136,9 @@ export default function App() {
   }, [darkMode]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const compactSearchInputRef = useRef<HTMLInputElement | null>(null);
   const deferredSearch = useDeferredValue(searchQuery);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
@@ -147,7 +151,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Live Anki scheduler clock + gentle non-intrusive study invitation state
+  // Live spaced-repetition scheduler clock + gentle non-intrusive study invitation state
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [dailyNewLimit, setDailyNewLimit] = useState(() => getSavedDailyNewLimit());
   const [reminderEnabled, setReminderEnabled] = useState(() => getReminderEnabled());
@@ -717,7 +721,7 @@ export default function App() {
 
   // Quiet optional browser notification (3-hour cooldown, never fires while already studying in Tekrar tab)
   useEffect(() => {
-    if (!authUser || !reminderEnabled || activeTab === 'anki') return;
+    if (!authUser || !reminderEnabled || activeTab === 'review') return;
     if (dueScheduledCount <= 0) return;
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     if (Notification.permission !== 'granted') return;
@@ -735,7 +739,7 @@ export default function App() {
       });
       notif.onclick = () => {
         window.focus();
-        setActiveTab('anki');
+        setActiveTab('review');
         notif.close();
       };
       markBrowserNotifSent(nowTick);
@@ -782,7 +786,7 @@ export default function App() {
 
   const showGentleStudyInvite =
     !loading &&
-    activeTab !== 'anki' &&
+    activeTab !== 'review' &&
     dueStats.totalDue > 0 &&
     nowTick >= reminderSnoozedUntil;
 
@@ -921,7 +925,13 @@ export default function App() {
       : undefined;
 
   return (
-    <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white">
+    <div
+      className={
+        activeTab === 'graph'
+          ? 'h-[100dvh] overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white'
+          : 'min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col selection:bg-[var(--accent)] selection:text-white'
+      }
+    >
       {showIntro && <IntroSplash onDone={handleIntroDone} />}
       {/* TOP BAR (ZURICH GALLERY SWISS MASTHEAD) */}
       <header className="sticky top-0 z-30 pt-safe bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
@@ -930,232 +940,468 @@ export default function App() {
           <div className="w-[16%] bg-[var(--signal-red)]" />
         </div>
 
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6">
-          <div className="flex items-center gap-7 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveTab('daily')}
-              className="flex items-center gap-2.5 text-start group min-h-[44px]"
-              aria-label={t('navHomeAria')}
-            >
-              <KuficLogo variant="interactive" size={38} className="shrink-0" label={t('brandLogoLabel')} />
-              <span
-                className={
-                  lang === 'ar'
-                    ? 'font-arabic text-2xl font-bold text-[var(--text-primary)] leading-none'
-                    : 'font-display font-bold tracking-[-0.03em] text-lg sm:text-[19px] text-[var(--text-primary)]'
-                }
-              >
-                {t('brandWordmark')}
-              </span>
-            </button>
-
-            <nav className="hidden md:flex items-center h-16 gap-1">
+        <div className="px-safe">
+          <div className="max-w-6xl mx-auto px-3 sm:px-5 lg:px-6 h-14 sm:h-16 [@media(max-height:500px)]:h-12 flex items-center justify-between gap-2 lg:gap-4">
+            <div className="flex items-center gap-3 lg:gap-6 shrink-0 min-w-0">
               <button
                 type="button"
-                onClick={() => setActiveTab('daily')}
-                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                  activeTab === 'daily'
-                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
-                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                onClick={() => {
+                  setActiveTab('daily');
+                  setMobileMenuOpen(false);
+                }}
+                className="flex items-center gap-2 sm:gap-2.5 text-start group min-h-[40px]"
+                aria-label={t('navHomeAria')}
               >
-                <Calendar
-                  className={`w-3.5 h-3.5 ${activeTab === 'daily' ? 'text-[var(--accent-text)]' : ''}`}
-                  strokeWidth={1.85}
-                  aria-hidden="true"
+                <KuficLogo
+                  variant="interactive"
+                  size={32}
+                  className="shrink-0 w-8 h-8 sm:w-[34px] sm:h-[34px] [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-7"
+                  label={t('brandLogoLabel')}
                 />
-                {t('navDaily')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('tags')}
-                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                  activeTab === 'tags'
-                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
-                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Tag
-                  className={`w-3.5 h-3.5 ${activeTab === 'tags' ? 'text-[var(--accent-text)]' : ''}`}
-                  strokeWidth={1.85}
-                  aria-hidden="true"
-                />
-                {t('navTags')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('graph')}
-                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                  activeTab === 'graph'
-                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
-                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Share2
-                  className={`w-3.5 h-3.5 ${activeTab === 'graph' ? 'text-[var(--accent-text)]' : ''}`}
-                  strokeWidth={1.85}
-                  aria-hidden="true"
-                />
-                {t('navGraph')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('anki')}
-                className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                  activeTab === 'anki'
-                    ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
-                    : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Layers
-                  className={`w-3.5 h-3.5 ${activeTab === 'anki' ? 'text-[var(--accent-text)]' : ''}`}
-                  strokeWidth={1.85}
-                  aria-hidden="true"
-                />
-                {t('navReview')}
                 <span
-                  className={`font-mono-swiss text-[11px] px-1.5 py-0.5 leading-none font-semibold ${
-                    dueStats.totalDue > 0
-                      ? 'bg-[var(--signal-red)] text-white'
-                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                  }`}
+                  className={
+                    lang === 'ar'
+                      ? 'font-arabic text-xl sm:text-2xl [@media(max-height:500px)]:text-xl font-bold text-[var(--text-primary)] leading-none'
+                      : 'font-display font-bold tracking-[-0.03em] text-[17px] sm:text-[18px] lg:text-[19px] text-[var(--text-primary)]'
+                  }
                 >
-                  {dueStats.totalDue}
+                  {t('brandWordmark')}
                 </span>
               </button>
-            </nav>
-          </div>
 
-          <div className="flex items-center gap-2 flex-1 md:flex-initial justify-end">
-            {activeTab !== 'anki' && (
-              <div className="relative flex-1 max-w-[230px]">
-                <Search
-                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  strokeWidth={1.85}
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t('searchPlaceholder')}
-                  className="w-full ps-9 pe-8 h-9 text-[13px] bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label={t('clearSearch')}
-                    className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setEditingEntry('new')}
-              className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-3.5 h-9 min-w-[38px] text-[13px] font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-              aria-label={t('newEntryAria')}
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
-              <span className="hidden sm:inline">{t('newEntry')}</span>
-            </button>
-
-            {installPrompt && (
-              <button
-                type="button"
-                onClick={handleInstallPWA}
-                className="h-9 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-                title={t('installAppTitle')}
-              >
-                <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-                <span className="hidden lg:inline">{t('installApp')}</span>
-              </button>
-            )}
-
-            <LanguageSwitcher compact className="hidden sm:inline-flex" />
-
-            <div className="flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-app)] shrink-0">
-              <button
-                type="button"
-                onClick={() => handleSyncNow()}
-                disabled={syncing}
-                className="relative h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] disabled:opacity-60 flex items-center justify-center transition-colors"
-                title={
-                  !isOnline
-                    ? t('offlineModeBadge')
-                    : lastSyncedAt
-                    ? `${t('syncTitle')} (${t('syncLastAt', {
-                        time: new Date(lastSyncedAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        }),
-                      })})`
-                    : t('syncTitle')
-                }
-                aria-label={syncing ? t('syncing') : t('syncNow')}
-              >
-                {!isOnline ? (
-                  <WifiOff className="w-4 h-4 text-[var(--signal-red)]" strokeWidth={1.85} aria-hidden="true" />
-                ) : (
-                  <RefreshCw
-                    className={`w-4 h-4 ${syncing ? 'animate-spin text-[var(--accent-text)]' : ''}`}
-                    strokeWidth={1.75}
+              <nav className="hidden md:flex items-center h-14 sm:h-16 [@media(max-height:500px)]:h-12 gap-0.5 lg:gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('daily');
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`h-full px-2.5 lg:px-3.5 text-xs lg:text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 lg:gap-2 whitespace-nowrap ${
+                    activeTab === 'daily'
+                      ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                      : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Calendar
+                    className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'daily' ? 'text-[var(--accent-text)]' : ''}`}
+                    strokeWidth={1.85}
                     aria-hidden="true"
                   />
+                  {t('navDaily')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('tags');
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`h-full px-2.5 lg:px-3.5 text-xs lg:text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 lg:gap-2 whitespace-nowrap ${
+                    activeTab === 'tags'
+                      ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                      : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Tag
+                    className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'tags' ? 'text-[var(--accent-text)]' : ''}`}
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  {t('navTags')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('graph');
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`h-full px-2.5 lg:px-3.5 text-xs lg:text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 lg:gap-2 whitespace-nowrap ${
+                    activeTab === 'graph'
+                      ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                      : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Share2
+                    className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'graph' ? 'text-[var(--accent-text)]' : ''}`}
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  {t('navGraph')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('review');
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`h-full px-2.5 lg:px-3.5 text-xs lg:text-[13px] font-medium border-b-2 transition-colors flex items-center gap-1.5 lg:gap-2 whitespace-nowrap ${
+                    activeTab === 'review'
+                      ? 'border-b-[var(--accent)] text-[var(--text-primary)] font-semibold'
+                      : 'border-b-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Layers
+                    className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'review' ? 'text-[var(--accent-text)]' : ''}`}
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  {t('navReview')}
+                  <span
+                    className={`font-mono-swiss text-[11px] px-1.5 py-0.5 leading-none font-semibold ${
+                      dueStats.totalDue > 0
+                        ? 'bg-[var(--signal-red)] text-white'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {dueStats.totalDue}
+                  </span>
+                </button>
+              </nav>
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end min-w-0">
+              {/* Inline Search: desktop (lg+) */}
+              {activeTab !== 'review' && (
+                <div className="hidden lg:block relative w-[180px] xl:w-[225px]">
+                  <Search
+                    className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t('searchPlaceholder')}
+                    className="w-full ps-9 pe-8 h-9 text-[13px] bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label={t('clearSearch')}
+                      className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Mobile & Tablet (< lg): Clean Search Toggle Button */}
+              {activeTab !== 'review' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !compactSearchOpen;
+                    setCompactSearchOpen(next);
+                    if (next) {
+                      setMobileMenuOpen(false);
+                      requestAnimationFrame(() => compactSearchInputRef.current?.focus());
+                    }
+                  }}
+                  aria-expanded={compactSearchOpen || Boolean(searchQuery)}
+                  aria-label={t('searchPlaceholder')}
+                  title={t('searchPlaceholder')}
+                  className={`flex lg:hidden h-9 w-9 items-center justify-center border transition-colors shrink-0 ${
+                    compactSearchOpen || searchQuery
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Search className="w-4 h-4" strokeWidth={1.85} aria-hidden="true" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setEditingEntry('new');
+                }}
+                className="bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white px-2.5 xl:px-3.5 h-9 min-w-[36px] text-[13px] font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                aria-label={t('newEntryAria')}
+                title={t('newEntry')}
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
+                <span className="hidden xl:inline">{t('newEntry')}</span>
+              </button>
+
+              <LanguageSwitcher compact />
+
+              {/* Mobile & Tablet (< lg): Collapsible Utility Drawer Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen((v) => {
+                    const next = !v;
+                    if (next && !searchQuery) setCompactSearchOpen(false);
+                    return next;
+                  });
+                }}
+                aria-expanded={mobileMenuOpen}
+                aria-label={t('navMenuAria')}
+                title={t('navMenuAria')}
+                className={`relative flex lg:hidden h-9 w-9 items-center justify-center border transition-colors shrink-0 ${
+                  mobileMenuOpen
+                    ? 'border-[var(--border-strong)] bg-[var(--bg-ink)] text-[var(--text-on-ink)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {mobileMenuOpen ? (
+                  <X className="w-4 h-4" strokeWidth={1.9} aria-hidden="true" />
+                ) : (
+                  <Menu className="w-4 h-4" strokeWidth={1.85} aria-hidden="true" />
                 )}
-                {pendingSyncCount > 0 && (
-                  <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 bg-[var(--signal-red)] text-white font-mono-swiss text-[9px] font-bold flex items-center justify-center leading-none">
-                    {pendingSyncCount > 9 ? '9+' : pendingSyncCount}
+                {!mobileMenuOpen && (!isOnline || pendingSyncCount > 0) && (
+                  <span
+                    className="absolute -top-1 -end-1 min-w-[14px] h-3.5 px-1 bg-[var(--signal-red)] text-white font-mono-swiss text-[9px] font-bold flex items-center justify-center leading-none"
+                    aria-hidden="true"
+                  >
+                    {pendingSyncCount > 0 ? (pendingSyncCount > 9 ? '9+' : pendingSyncCount) : '!'}
                   </span>
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setDarkMode((d) => !d)}
-                className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title={darkMode ? t('themeLight') : t('themeDark')}
-                aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
-              >
-                {darkMode ? (
-                  <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Moon className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </button>
+              {/* Desktop (lg+): Direct Install, Language Switcher & 4-Button Utility Strip */}
+              {installPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallPWA}
+                  className="hidden lg:flex h-9 px-2.5 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-medium items-center justify-center gap-1.5 shrink-0 transition-colors"
+                  title={t('installAppTitle')}
+                >
+                  <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                  <span className="hidden xl:inline">{t('installApp')}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setShowSettings(true)}
-                className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
-                title={t('settingsTitle')}
-                aria-label={t('settingsAria')}
-              >
-                <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+              <div className="hidden lg:flex items-center border border-[var(--border-subtle)] divide-x divide-[var(--border-subtle)] rtl:divide-x-reverse bg-[var(--bg-app)] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSyncNow()}
+                  disabled={syncing}
+                  className="relative h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] disabled:opacity-60 flex items-center justify-center transition-colors"
+                  title={
+                    !isOnline
+                      ? t('offlineModeBadge')
+                      : lastSyncedAt
+                      ? `${t('syncTitle')} (${t('syncLastAt', {
+                          time: new Date(lastSyncedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }),
+                        })})`
+                      : t('syncTitle')
+                  }
+                  aria-label={syncing ? t('syncing') : t('syncNow')}
+                >
+                  {!isOnline ? (
+                    <WifiOff className="w-4 h-4 text-[var(--signal-red)]" strokeWidth={1.85} aria-hidden="true" />
+                  ) : (
+                    <RefreshCw
+                      className={`w-4 h-4 ${syncing ? 'animate-spin text-[var(--accent-text)]' : ''}`}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {pendingSyncCount > 0 && (
+                    <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 bg-[var(--signal-red)] text-white font-mono-swiss text-[9px] font-bold flex items-center justify-center leading-none">
+                      {pendingSyncCount > 9 ? '9+' : pendingSyncCount}
+                    </span>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="h-9 w-9 hover:bg-[var(--signal-red-soft)] text-[var(--text-secondary)] hover:text-[var(--signal-red)] flex items-center justify-center transition-colors"
-                title={`${t('signOut')} (${authUser.email || ''})`}
-                aria-label={t('signOutAria')}
-              >
-                <LogOut className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((d) => !d)}
+                  className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                  title={darkMode ? t('themeLight') : t('themeDark')}
+                  aria-label={darkMode ? t('switchToLight') : t('switchToDark')}
+                >
+                  {darkMode ? (
+                    <Sun className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSettings(true)}
+                  className="h-9 w-9 hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                  title={t('settingsTitle')}
+                  aria-label={t('settingsAria')}
+                >
+                  <Settings className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="h-9 w-9 hover:bg-[var(--signal-red-soft)] text-[var(--text-secondary)] hover:text-[var(--signal-red)] flex items-center justify-center transition-colors"
+                  title={`${t('signOut')} (${authUser.email || ''})`}
+                  aria-label={t('signOutAria')}
+                >
+                  <LogOut className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
+
+        {/* Toggleable Mobile & Tablet Search Row (< lg) */}
+        {activeTab !== 'review' && (compactSearchOpen || Boolean(searchQuery)) && (
+          <div className="lg:hidden border-t border-[var(--border-subtle)] px-safe bg-[var(--bg-elevated)]">
+            <div className="max-w-6xl mx-auto px-3 sm:px-5 py-2 [@media(max-height:500px)]:py-1.5">
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
+                <input
+                  ref={compactSearchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('searchPlaceholder')}
+                  className="w-full ps-9 pe-9 h-10 [@media(max-height:500px)]:h-9 text-base bg-[var(--bg-app)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-elevated)] focus:outline-none transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCompactSearchOpen(false);
+                  }}
+                  aria-label={t('clearSearch')}
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Mobile & Tablet Utility Tray (< lg) */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-[var(--border-strong)] px-safe bg-[var(--bg-elevated)] shadow-lg">
+            <div className="max-w-6xl mx-auto px-3 sm:px-5 py-3 space-y-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border-subtle)] bg-[var(--bg-app)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSyncNow();
+                  }}
+                  disabled={syncing}
+                  className="relative px-3 py-2.5 min-h-[46px] border-e border-b sm:border-b-0 border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] disabled:opacity-60 flex items-center gap-2 transition-colors text-start"
+                >
+                  {!isOnline ? (
+                    <WifiOff className="w-4 h-4 text-[var(--signal-red)] shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                  ) : (
+                    <RefreshCw
+                      className={`w-4 h-4 shrink-0 ${syncing ? 'animate-spin text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}`}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">
+                    {!isOnline ? t('offlineModeBadge') : syncing ? t('syncing') : t('syncNow')}
+                  </span>
+                  {pendingSyncCount > 0 && (
+                    <span className="ms-auto min-w-[18px] h-[18px] px-1 bg-[var(--signal-red)] text-white font-mono-swiss text-[10px] font-bold flex items-center justify-center leading-none shrink-0">
+                      {pendingSyncCount > 9 ? '9+' : pendingSyncCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((d) => !d)}
+                  className="px-3 py-2.5 min-h-[46px] border-b sm:border-b-0 sm:border-e border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors text-start"
+                >
+                  {darkMode ? (
+                    <Sun className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span className="truncate">{darkMode ? t('themeLight') : t('themeDark')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setShowSettings(true);
+                  }}
+                  className="px-3 py-2.5 min-h-[46px] border-e border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors text-start"
+                >
+                  <Settings className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">{t('settingsShort')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleSignOut();
+                  }}
+                  className="px-3 py-2.5 min-h-[46px] hover:bg-[var(--signal-red-soft)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--signal-red)] flex items-center gap-2 transition-colors text-start"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">{t('signOut')}</span>
+                </button>
+              </div>
+
+              {(authUser.email || installPrompt) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  {authUser.email && (
+                    <span
+                      dir="ltr"
+                      className="font-mono-swiss text-[11px] text-[var(--text-muted)] truncate max-w-[220px] sm:max-w-[320px]"
+                    >
+                      {authUser.email}
+                    </span>
+                  )}
+                  {installPrompt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        handleInstallPWA();
+                      }}
+                      className="h-7 px-2 border border-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <Download className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                      {t('installApp')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </header>
 
+      {/* Backdrop to dismiss collapsible mobile header menu on outside tap */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden fixed inset-0 z-20 bg-black/25"
+          aria-hidden="true"
+        />
+      )}
+
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pb-24 md:pb-16 pt-8">
-        {(!isOnline || pendingSyncCount > 0) && (
+      <main
+        className={
+          activeTab === 'graph'
+            ? 'flex-1 w-full min-h-0 flex flex-col overflow-hidden pb-[calc(58px+var(--safe-bottom))] [@media(max-height:500px)]:pb-[calc(44px+var(--safe-bottom))] md:pb-0'
+            : 'flex-1 w-full px-safe pb-[calc(84px+var(--safe-bottom))] [@media(max-height:500px)]:pb-[calc(62px+var(--safe-bottom))] md:pb-16 pt-5 sm:pt-8 [@media(max-height:500px)]:pt-4'
+        }
+      >
+        <div className={activeTab === 'graph' ? 'flex-1 w-full min-h-0 flex flex-col' : 'max-w-6xl w-full mx-auto px-3.5 sm:px-6'}>
+        {(!isOnline || pendingSyncCount > 0) && activeTab !== 'graph' && (
           <div className="mb-5 px-4 py-2.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] border-s-2 border-s-[var(--signal-red)] flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-[var(--text-secondary)]">
               <WifiOff className="w-3.5 h-3.5 text-[var(--signal-red)] shrink-0" aria-hidden="true" />
@@ -1219,7 +1465,7 @@ export default function App() {
             <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
               <button
                 type="button"
-                onClick={() => setActiveTab('anki')}
+                onClick={() => setActiveTab('review')}
                 className="px-3 h-8 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium transition-colors"
               >
                 {t('goToReview')}
@@ -1285,7 +1531,7 @@ export default function App() {
               </div>
             }
           >
-            <AnkiReviewView
+            <SpacedReviewView
               entries={entries}
               dueStats={dueStats}
               dailyNewLimit={dailyNewLimit}
@@ -1297,71 +1543,72 @@ export default function App() {
             />
           </Suspense>
         )}
+        </div>
       </main>
 
       {/* MOBILE BOTTOM NAVIGATION */}
       <nav
         aria-label={t('bottomNavAria')}
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-4 pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[var(--bg-elevated)] border-t border-[var(--border-subtle)] grid grid-cols-4 pb-safe px-safe"
       >
         <button
           type="button"
           onClick={() => setActiveTab('daily')}
           aria-current={activeTab === 'daily' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
+          className={`flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 min-h-[56px] [@media(max-height:500px)]:min-h-[42px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'daily'
               ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <Calendar className="w-4 h-4" strokeWidth={activeTab === 'daily' ? 2.1 : 1.75} aria-hidden="true" />
-          {t('navDailyShort')}
+          <Calendar className="w-4 h-4 shrink-0" strokeWidth={activeTab === 'daily' ? 2.1 : 1.75} aria-hidden="true" />
+          <span className="truncate">{t('navDailyShort')}</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('tags')}
           aria-current={activeTab === 'tags' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
+          className={`flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 min-h-[56px] [@media(max-height:500px)]:min-h-[42px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'tags'
               ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <Tag className="w-4 h-4" strokeWidth={activeTab === 'tags' ? 2.1 : 1.75} aria-hidden="true" />
-          {t('navTags')}
+          <Tag className="w-4 h-4 shrink-0" strokeWidth={activeTab === 'tags' ? 2.1 : 1.75} aria-hidden="true" />
+          <span className="truncate">{t('navTags')}</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('graph')}
           aria-current={activeTab === 'graph' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
+          className={`flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 min-h-[56px] [@media(max-height:500px)]:min-h-[42px] text-[11px] font-medium border-t-2 transition-colors ${
             activeTab === 'graph'
               ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <Share2 className="w-4 h-4" strokeWidth={activeTab === 'graph' ? 2.1 : 1.75} aria-hidden="true" />
-          {t('navGraph')}
+          <Share2 className="w-4 h-4 shrink-0" strokeWidth={activeTab === 'graph' ? 2.1 : 1.75} aria-hidden="true" />
+          <span className="truncate">{t('navGraph')}</span>
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('anki')}
-          aria-current={activeTab === 'anki' ? 'page' : undefined}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[56px] text-[11px] font-medium border-t-2 transition-colors ${
-            activeTab === 'anki'
+          onClick={() => setActiveTab('review')}
+          aria-current={activeTab === 'review' ? 'page' : undefined}
+          className={`flex flex-col [@media(max-height:500px)]:flex-row items-center justify-center gap-1 [@media(max-height:500px)]:gap-1.5 min-h-[56px] [@media(max-height:500px)]:min-h-[42px] text-[11px] font-medium border-t-2 transition-colors ${
+            activeTab === 'review'
               ? 'border-t-[var(--accent)] text-[var(--accent-text)] font-semibold'
               : 'border-t-transparent text-[var(--text-secondary)] active:bg-[var(--bg-surface)]'
           }`}
         >
-          <div className="flex items-center gap-1.5">
-            <Layers className="w-4 h-4" strokeWidth={activeTab === 'anki' ? 2.1 : 1.75} aria-hidden="true" />
+          <div className="flex items-center gap-1">
+            <Layers className="w-4 h-4 shrink-0" strokeWidth={activeTab === 'review' ? 2.1 : 1.75} aria-hidden="true" />
             {dueStats.totalDue > 0 && (
               <span className="font-mono-swiss text-[10px] leading-none px-1.5 py-0.5 bg-[var(--signal-red)] text-white font-semibold">
                 {dueStats.totalDue}
               </span>
             )}
           </div>
-          {t('navReview')}
+          <span className="truncate">{t('navReview')}</span>
         </button>
       </nav>
 
@@ -1474,10 +1721,10 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-6 right-4 sm:right-6 z-[60] bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-2.5 text-xs font-mono-swiss border border-[var(--border-strong)] flex items-center gap-2"
+          className="fixed bottom-[calc(68px+var(--safe-bottom))] md:bottom-6 inset-x-3 sm:inset-x-auto sm:end-6 z-[60] bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-2.5 text-xs font-mono-swiss border border-[var(--border-strong)] flex items-center gap-2 shadow-lg"
         >
-          <span className="w-2 h-2 bg-[var(--accent)]" />
-          {toast}
+          <span className="w-2 h-2 bg-[var(--accent)] shrink-0" />
+          <span className="min-w-0 break-words">{toast}</span>
         </div>
       )}
     </div>

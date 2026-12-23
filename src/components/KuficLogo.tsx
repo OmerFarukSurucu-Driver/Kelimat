@@ -104,13 +104,13 @@ export const KuficLogo: React.FC<KuficLogoProps> = React.memo(function KuficLogo
 
   const isIntro = variant === 'intro';
   const isInteractive = variant === 'interactive';
-  const hasExplicitSizeClass = /\b(?:w-|h-)/.test(className);
+  const hasBaseSizeClass = /(?:^|\s)w-/.test(className) && /(?:^|\s)h-/.test(className);
 
   return (
     <span
       role="img"
       aria-label={label}
-      style={hasExplicitSizeClass ? undefined : { width: size, height: size }}
+      style={hasBaseSizeClass ? undefined : { width: size, height: size }}
       className={`relative inline-block shrink-0 kufic-logo ${
         isIntro ? 'kufic-logo-intro' : ''
       } ${isInteractive ? 'kufic-logo-interactive' : ''} ${className}`}

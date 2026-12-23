@@ -58,7 +58,7 @@ export const TagsView = React.memo(function TagsView({
   return (
     <div>
       {/* Editorial Section Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-6 mb-8 border-b border-[var(--border-strong)]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 mb-5 sm:pb-6 sm:mb-8 border-b border-[var(--border-strong)]">
         <div>
           <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-tight text-[var(--text-primary)]">
             {t('tagsTitle')}
@@ -80,7 +80,7 @@ export const TagsView = React.memo(function TagsView({
       </div>
 
       {/* Filter Plate */}
-      <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 mb-8">
+      <div className="border-t-2 border-t-[var(--border-strong)] border-x border-b border-x-[var(--border-subtle)] border-b-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 sm:p-5 mb-6 sm:mb-8">
         <div className="flex flex-wrap gap-2">
           {typeTagList.map((tag) => {
             const active = selectedTags.includes(tag);

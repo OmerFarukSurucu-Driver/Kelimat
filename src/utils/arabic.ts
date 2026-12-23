@@ -163,16 +163,28 @@ export function isRealArticleUrl(rawUrl?: string): boolean {
       return parsed.pathname.includes('grounding-api-redirect');
     }
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    // Accept article URLs with query-param IDs (e.g. ?p=12345 or ?id=6789)
+    if (parsed.search && parsed.search.length >= 4 && /[0-9a-zA-Z]{3,}/.test(parsed.search)) {
+      return true;
+    }
     // Reject bare homepages or top-level section roots like "/", "/arabic", "/news", "/ar"
-    if (!cleanPath || cleanPath.length < 10) return false;
+    if (!cleanPath || cleanPath.length < 6) return false;
     const segments = cleanPath.split('/').filter(Boolean);
-    if (segments.length === 1 && segments[0].length < 14 && !/\d/.test(segments[0])) {
+    if (segments.length === 1 && segments[0].length < 12 && !/\d/.test(segments[0])) {
       return false;
     }
     return true;
   } catch {
     return false;
   }
+}
+
+function cleanFragmentText(raw = ''): string {
+  return stripHarakat(raw)
+    .replace(/[«»"'`“”‘’()[\]{}]/g, ' ')
+    .replace(/^[\s،؛؟.,:!…\-–—/|]+|[\s،؛؟.,:!…\-–—/|]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function buildMarkedSourceUrl(
@@ -182,52 +194,71 @@ export function buildMarkedSourceUrl(
   extraForms = ''
 ): string {
   if (!url) return '';
-  // Never append text fragments onto Google Grounding redirect URLs (keep redirect pristine)
-  if (url.includes('vertexaisearch.cloud.google.com/grounding-api-redirect')) {
-    return url;
-  }
   const baseUrl = url.split('#')[0];
-  const cleanSentence = sentence.replace(/\.\.\.$/, '').replace(/\s+/g, ' ').trim();
-  if (!cleanSentence) return url;
+  const rawSentence = sentence.replace(/\.\.\.$/, '').replace(/\s+/g, ' ').trim();
+  if (!rawSentence) return url;
 
-  const words = cleanSentence.split(' ').filter(Boolean);
-  if (words.length <= 7) {
-    return `${baseUrl}#:~:text=${encodeTextFragmentPart(cleanSentence)}`;
-  }
+  const plainSentence = cleanFragmentText(rawSentence);
+  const words = plainSentence.split(' ').filter(Boolean);
+  if (words.length === 0) return url;
 
-  const segments = highlightArabicSentence(cleanSentence, targetWord, extraForms);
+  const directives: string[] = [];
+  let matchedCleanWord = '';
+
+  const segments = highlightArabicSentence(rawSentence, targetWord, extraForms);
   const matchIdx = segments.findIndex((s) => s.match);
   if (matchIdx !== -1) {
-    const beforeWords = segments
-      .slice(0, matchIdx)
-      .map((s) => s.text)
-      .join('')
-      .trim()
-      .split(/\s+/)
+    matchedCleanWord = cleanFragmentText(segments[matchIdx].text);
+    const beforeWords = cleanFragmentText(
+      segments
+        .slice(0, matchIdx)
+        .map((s) => s.text)
+        .join('')
+    )
+      .split(' ')
       .filter(Boolean);
-    const matchedText = segments[matchIdx].text.trim();
-    const afterWords = segments
-      .slice(matchIdx + 1)
-      .map((s) => s.text)
-      .join('')
-      .trim()
-      .split(/\s+/)
+    const afterWords = cleanFragmentText(
+      segments
+        .slice(matchIdx + 1)
+        .map((s) => s.text)
+        .join('')
+    )
+      .split(' ')
       .filter(Boolean);
 
-    const windowWords = [
+    const windowPhrase = [
       ...beforeWords.slice(-2),
-      matchedText,
-      ...afterWords.slice(0, 3),
-    ].filter(Boolean);
+      matchedCleanWord,
+      ...afterWords.slice(0, 2),
+    ]
+      .filter(Boolean)
+      .join(' ');
 
-    if (windowWords.length >= 2) {
-      return `${baseUrl}#:~:text=${encodeTextFragmentPart(windowWords.join(' '))}`;
+    if (windowPhrase) {
+      directives.push(`text=${encodeTextFragmentPart(windowPhrase)}`);
+    }
+    if (matchedCleanWord && matchedCleanWord !== windowPhrase && matchedCleanWord.length >= 3) {
+      directives.push(`text=${encodeTextFragmentPart(matchedCleanWord)}`);
     }
   }
 
-  const startPart = words.slice(0, 4).join(' ');
-  const endPart = words.slice(-3).join(' ');
-  return `${baseUrl}#:~:text=${encodeTextFragmentPart(startPart)},${encodeTextFragmentPart(endPart)}`;
+  if (directives.length === 0) {
+    if (words.length <= 7) {
+      directives.push(`text=${encodeTextFragmentPart(plainSentence)}`);
+    } else {
+      const startPart = words.slice(0, 4).join(' ');
+      const endPart = words.slice(-3).join(' ');
+      directives.push(
+        `text=${encodeTextFragmentPart(startPart)},${encodeTextFragmentPart(endPart)}`
+      );
+    }
+    const fallbackWord = cleanFragmentText(targetWord);
+    if (fallbackWord.length >= 3 && fallbackWord !== plainSentence) {
+      directives.push(`text=${encodeTextFragmentPart(fallbackWord)}`);
+    }
+  }
+
+  return directives.length > 0 ? `${baseUrl}#:~:${directives.join('&')}` : url;
 }
 
 export function maskArabicSentence(sentence = '', targetWord = '', extraForms = ''): string {

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Kelimat — Arapça Kelime ve Tekrar",
   "short_name": "Kelimat",
-  "description": "Arapça kelime, mazi/kök/harf-i cer analizi, canlı basın örnekleri ve aralıklı tekrar (SRS) uygulaması.",
+  "description": "Arapça kelime, mazi/kök/harf-i cer tahlili, kelime ağı ve aralıklı tekrar uygulaması.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

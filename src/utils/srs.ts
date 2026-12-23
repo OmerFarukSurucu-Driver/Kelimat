@@ -5,30 +5,30 @@ const MIN_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Exact Anki v3 SM-2 Default Scheduler Parameters
+ * Kelimat Spaced Repetition (SM-2) Scheduler Parameters
  * - Learning steps: 1 min -> 10 min -> graduates at 1 day (Easy = 4 days)
  * - Relearning step (on review lapse): 10 min -> recovers to max(1d, 25% of prior interval)
- * - Day rollover anchored at 04:00 local time (Anki's nextDayStartsAt = 4)
- * - Learn-ahead window: 20 minutes (Anki's default learnAheadSecs = 1200)
+ * - Day rollover anchored at 04:00 local time
+ * - Learn-ahead window: 20 minutes
  */
-export const ANKI_LEARNING_STEPS_MIN = [1, 10] as const;
-export const ANKI_RELEARNING_STEPS_MIN = [10] as const;
-export const ANKI_GRADUATING_INTERVAL_DAYS = 1;
-export const ANKI_EASY_INTERVAL_DAYS = 4;
-export const ANKI_STARTING_EASE = 2.5;
-export const ANKI_MIN_EASE = 1.3;
-export const ANKI_MAX_EASE = 3.0;
-export const ANKI_HARD_MULTIPLIER = 1.2;
-export const ANKI_EASY_BONUS = 1.3;
-export const ANKI_LAPSE_NEW_INTERVAL_MULT = 0.25;
-export const ANKI_DAY_ROLLOVER_HOUR = 4;
-export const ANKI_LEARN_AHEAD_MS = 20 * MIN_MS;
+export const SRS_LEARNING_STEPS_MIN = [1, 10] as const;
+export const SRS_RELEARNING_STEPS_MIN = [10] as const;
+export const SRS_GRADUATING_INTERVAL_DAYS = 1;
+export const SRS_EASY_INTERVAL_DAYS = 4;
+export const SRS_STARTING_EASE = 2.5;
+export const SRS_MIN_EASE = 1.3;
+export const SRS_MAX_EASE = 3.0;
+export const SRS_HARD_MULTIPLIER = 1.2;
+export const SRS_EASY_BONUS = 1.3;
+export const SRS_LAPSE_NEW_INTERVAL_MULT = 0.25;
+export const SRS_DAY_ROLLOVER_HOUR = 4;
+export const SRS_LEARN_AHEAD_MS = 20 * MIN_MS;
 export const DEFAULT_DAILY_NEW_LIMIT = 20;
 
-const DAILY_NEW_LIMIT_KEY = 'kelimat_anki_daily_new_limit';
-const REMINDER_ENABLED_KEY = 'kelimat_anki_reminder_enabled';
-const REMINDER_SNOOZE_KEY = 'kelimat_anki_reminder_snooze_until';
-const REMINDER_LAST_NOTIF_KEY = 'kelimat_anki_reminder_last_notif';
+const DAILY_NEW_LIMIT_KEY = 'kelimat_review_daily_new_limit';
+const REMINDER_ENABLED_KEY = 'kelimat_review_reminder_enabled';
+const REMINDER_SNOOZE_KEY = 'kelimat_review_reminder_snooze_until';
+const REMINDER_LAST_NOTIF_KEY = 'kelimat_review_reminder_last_notif';
 
 export function getSavedDailyNewLimit(): number {
   try {
@@ -99,31 +99,31 @@ export function markBrowserNotifSent(now = Date.now()): void {
 }
 
 /**
- * Returns the local timestamp for the start of the current Anki study day (04:00 AM).
+ * Returns the local timestamp for the start of the current Kelimat study day (04:00 AM).
  */
-export function getAnkiStudyDayStart(now = Date.now()): number {
+export function getStudyDayStart(now = Date.now()): number {
   const dt = new Date(now);
   const start = new Date(
     dt.getFullYear(),
     dt.getMonth(),
     dt.getDate(),
-    ANKI_DAY_ROLLOVER_HOUR,
+    SRS_DAY_ROLLOVER_HOUR,
     0,
     0,
     0
   );
-  if (dt.getHours() < ANKI_DAY_ROLLOVER_HOUR) {
+  if (dt.getHours() < SRS_DAY_ROLLOVER_HOUR) {
     start.setDate(start.getDate() - 1);
   }
   return start.getTime();
 }
 
 /**
- * Schedules a day-based review interval anchored to Anki's 04:00 AM day rollover
+ * Schedules a day-based review interval anchored to the 04:00 AM study day rollover
  * so a 1-day card reviewed at 23:30 becomes due tomorrow morning at 04:00.
  */
 export function scheduleDaysFromNow(days: number, now = Date.now()): number {
-  const dayStart = getAnkiStudyDayStart(now);
+  const dayStart = getStudyDayStart(now);
   return dayStart + Math.max(1, Math.round(days)) * DAY_MS;
 }
 
@@ -200,7 +200,7 @@ export function createInitialSRS(): SRSState {
     status: 'new',
     nextReview: Date.now(),
     interval: 0,
-    easeFactor: ANKI_STARTING_EASE,
+    easeFactor: SRS_STARTING_EASE,
     reps: 0,
     lapses: 0,
     stepIndex: 0,
@@ -216,8 +216,8 @@ export function normalizeSRS(raw?: Partial<SRSState> | null): SRSState {
       : 'new';
   const easeFactor =
     typeof raw.easeFactor === 'number' && Number.isFinite(raw.easeFactor)
-      ? Math.min(ANKI_MAX_EASE, Math.max(ANKI_MIN_EASE, raw.easeFactor))
-      : ANKI_STARTING_EASE;
+      ? Math.min(SRS_MAX_EASE, Math.max(SRS_MIN_EASE, raw.easeFactor))
+      : SRS_STARTING_EASE;
   return {
     status,
     nextReview:
@@ -256,25 +256,25 @@ export function calculateNextSRS(
   const cur = normalizeSRS(srs);
   const { status, interval, easeFactor, reps, lapses, stepIndex = 0, prevInterval } = cur;
 
-  // 1. NEW CARD (Anki v3: Again=1m, Hard=6m, Good=10m, Easy=4d)
+  // 1. NEW CARD (SM-2: Again=1m, Hard=6m, Good=10m, Easy=4d)
   if (status === 'new') {
     if (rating === 'again') {
       return {
         srs: {
           status: 'learning',
           stepIndex: 0,
-          nextReview: now + ANKI_LEARNING_STEPS_MIN[0] * MIN_MS,
+          nextReview: now + SRS_LEARNING_STEPS_MIN[0] * MIN_MS,
           interval: 0,
           easeFactor,
           reps,
           lapses,
           lastReviewedAt: now,
         },
-        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[0], lang),
+        label: formatMinutesLabel(SRS_LEARNING_STEPS_MIN[0], lang),
       };
     }
     if (rating === 'hard') {
-      const hardMin = Math.round((ANKI_LEARNING_STEPS_MIN[0] + ANKI_LEARNING_STEPS_MIN[1]) / 2);
+      const hardMin = Math.round((SRS_LEARNING_STEPS_MIN[0] + SRS_LEARNING_STEPS_MIN[1]) / 2);
       return {
         srs: {
           status: 'learning',
@@ -294,14 +294,14 @@ export function calculateNextSRS(
         srs: {
           status: 'learning',
           stepIndex: 1,
-          nextReview: now + ANKI_LEARNING_STEPS_MIN[1] * MIN_MS,
+          nextReview: now + SRS_LEARNING_STEPS_MIN[1] * MIN_MS,
           interval: 0,
           easeFactor,
           reps,
           lapses,
           lastReviewedAt: now,
         },
-        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[1], lang),
+        label: formatMinutesLabel(SRS_LEARNING_STEPS_MIN[1], lang),
       };
     }
     // easy -> graduate directly at 4 days
@@ -309,40 +309,40 @@ export function calculateNextSRS(
       srs: {
         status: 'review',
         stepIndex: 0,
-        nextReview: scheduleDaysFromNow(ANKI_EASY_INTERVAL_DAYS, now),
-        interval: ANKI_EASY_INTERVAL_DAYS,
+        nextReview: scheduleDaysFromNow(SRS_EASY_INTERVAL_DAYS, now),
+        interval: SRS_EASY_INTERVAL_DAYS,
         easeFactor,
         reps: reps + 1,
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS, lang),
+      label: formatIntervalLabel(SRS_EASY_INTERVAL_DAYS, lang),
     };
   }
 
   // 2. LEARNING CARD (stepping through [1m, 10m] -> graduates to 1d review)
   if (status === 'learning') {
-    const step = Math.min(stepIndex, ANKI_LEARNING_STEPS_MIN.length - 1);
+    const step = Math.min(stepIndex, SRS_LEARNING_STEPS_MIN.length - 1);
     if (rating === 'again') {
       return {
         srs: {
           status: 'learning',
           stepIndex: 0,
-          nextReview: now + ANKI_LEARNING_STEPS_MIN[0] * MIN_MS,
+          nextReview: now + SRS_LEARNING_STEPS_MIN[0] * MIN_MS,
           interval: 0,
           easeFactor,
           reps,
           lapses,
           lastReviewedAt: now,
         },
-        label: formatMinutesLabel(ANKI_LEARNING_STEPS_MIN[0], lang),
+        label: formatMinutesLabel(SRS_LEARNING_STEPS_MIN[0], lang),
       };
     }
     if (rating === 'hard') {
       const hardMin =
         step === 0
-          ? Math.round((ANKI_LEARNING_STEPS_MIN[0] + ANKI_LEARNING_STEPS_MIN[1]) / 2)
-          : ANKI_LEARNING_STEPS_MIN[step];
+          ? Math.round((SRS_LEARNING_STEPS_MIN[0] + SRS_LEARNING_STEPS_MIN[1]) / 2)
+          : SRS_LEARNING_STEPS_MIN[step];
       return {
         srs: {
           status: 'learning',
@@ -359,8 +359,8 @@ export function calculateNextSRS(
     }
     if (rating === 'good') {
       const nextStep = step + 1;
-      if (nextStep < ANKI_LEARNING_STEPS_MIN.length) {
-        const mins = ANKI_LEARNING_STEPS_MIN[nextStep];
+      if (nextStep < SRS_LEARNING_STEPS_MIN.length) {
+        const mins = SRS_LEARNING_STEPS_MIN[nextStep];
         return {
           srs: {
             status: 'learning',
@@ -380,14 +380,14 @@ export function calculateNextSRS(
         srs: {
           status: 'review',
           stepIndex: 0,
-          nextReview: scheduleDaysFromNow(ANKI_GRADUATING_INTERVAL_DAYS, now),
-          interval: ANKI_GRADUATING_INTERVAL_DAYS,
+          nextReview: scheduleDaysFromNow(SRS_GRADUATING_INTERVAL_DAYS, now),
+          interval: SRS_GRADUATING_INTERVAL_DAYS,
           easeFactor,
           reps: reps + 1,
           lapses,
           lastReviewedAt: now,
         },
-        label: formatIntervalLabel(ANKI_GRADUATING_INTERVAL_DAYS, lang),
+        label: formatIntervalLabel(SRS_GRADUATING_INTERVAL_DAYS, lang),
       };
     }
     // easy -> graduate directly to 4d
@@ -395,14 +395,14 @@ export function calculateNextSRS(
       srs: {
         status: 'review',
         stepIndex: 0,
-        nextReview: scheduleDaysFromNow(ANKI_EASY_INTERVAL_DAYS, now),
-        interval: ANKI_EASY_INTERVAL_DAYS,
+        nextReview: scheduleDaysFromNow(SRS_EASY_INTERVAL_DAYS, now),
+        interval: SRS_EASY_INTERVAL_DAYS,
         easeFactor,
         reps: reps + 1,
         lapses,
         lastReviewedAt: now,
       },
-      label: formatIntervalLabel(ANKI_EASY_INTERVAL_DAYS, lang),
+      label: formatIntervalLabel(SRS_EASY_INTERVAL_DAYS, lang),
     };
   }
 
@@ -410,10 +410,10 @@ export function calculateNextSRS(
   if (status === 'relearning') {
     const recoveryDays = Math.max(
       1,
-      Math.round(interval || (prevInterval ? prevInterval * ANKI_LAPSE_NEW_INTERVAL_MULT : 1))
+      Math.round(interval || (prevInterval ? prevInterval * SRS_LAPSE_NEW_INTERVAL_MULT : 1))
     );
     if (rating === 'again') {
-      const mins = ANKI_RELEARNING_STEPS_MIN[0];
+      const mins = SRS_RELEARNING_STEPS_MIN[0];
       return {
         srs: {
           status: 'relearning',
@@ -430,7 +430,7 @@ export function calculateNextSRS(
       };
     }
     if (rating === 'hard') {
-      const hardMin = Math.round(ANKI_RELEARNING_STEPS_MIN[0] * 1.5);
+      const hardMin = Math.round(SRS_RELEARNING_STEPS_MIN[0] * 1.5);
       return {
         srs: {
           status: 'relearning',
@@ -462,7 +462,7 @@ export function calculateNextSRS(
       };
     }
     // easy on relearning -> max(recovery + 1, 4d)
-    const easyDays = Math.max(recoveryDays + 1, ANKI_EASY_INTERVAL_DAYS);
+    const easyDays = Math.max(recoveryDays + 1, SRS_EASY_INTERVAL_DAYS);
     return {
       srs: {
         status: 'review',
@@ -478,13 +478,13 @@ export function calculateNextSRS(
     };
   }
 
-  // 4. REVIEW CARD (Anki v3 SM-2 with overdue bonus & strict interval ordering)
+  // 4. REVIEW CARD (SM-2 with overdue bonus & strict interval ordering)
   const curInterval = Math.max(1, Math.round(interval || 1));
   const delayDays = Math.max(0, (now - cur.nextReview) / DAY_MS);
 
   const hardInterval = Math.max(
     curInterval === 1 ? 1 : curInterval + 1,
-    Math.round((curInterval + delayDays / 4) * ANKI_HARD_MULTIPLIER)
+    Math.round((curInterval + delayDays / 4) * SRS_HARD_MULTIPLIER)
   );
   const goodInterval = Math.max(
     hardInterval + 1,
@@ -492,13 +492,13 @@ export function calculateNextSRS(
   );
   const easyInterval = Math.max(
     goodInterval + 1,
-    Math.round((curInterval + delayDays) * easeFactor * ANKI_EASY_BONUS)
+    Math.round((curInterval + delayDays) * easeFactor * SRS_EASY_BONUS)
   );
 
   if (rating === 'again') {
-    const nextEase = Math.max(ANKI_MIN_EASE, Number((easeFactor - 0.2).toFixed(2)));
-    const recoveryDays = Math.max(1, Math.round(curInterval * ANKI_LAPSE_NEW_INTERVAL_MULT));
-    const relearnMin = ANKI_RELEARNING_STEPS_MIN[0];
+    const nextEase = Math.max(SRS_MIN_EASE, Number((easeFactor - 0.2).toFixed(2)));
+    const recoveryDays = Math.max(1, Math.round(curInterval * SRS_LAPSE_NEW_INTERVAL_MULT));
+    const relearnMin = SRS_RELEARNING_STEPS_MIN[0];
     return {
       srs: {
         status: 'relearning',
@@ -516,7 +516,7 @@ export function calculateNextSRS(
   }
 
   if (rating === 'hard') {
-    const nextEase = Math.max(ANKI_MIN_EASE, Number((easeFactor - 0.15).toFixed(2)));
+    const nextEase = Math.max(SRS_MIN_EASE, Number((easeFactor - 0.15).toFixed(2)));
     return {
       srs: {
         status: 'review',
@@ -549,7 +549,7 @@ export function calculateNextSRS(
   }
 
   // easy
-  const nextEase = Math.min(ANKI_MAX_EASE, Number((easeFactor + 0.15).toFixed(2)));
+  const nextEase = Math.min(SRS_MAX_EASE, Number((easeFactor + 0.15).toFixed(2)));
   return {
     srs: {
       status: 'review',
@@ -579,15 +579,15 @@ export function getPreviewIntervals(
 }
 
 /**
- * Computes exact Anki-style due counts for the current study day,
- * respecting the daily new-card cap and Anki's 20-minute learn-ahead window.
+ * Computes due counts for the current Kelimat study day,
+ * respecting the daily new-card cap and 20-minute learn-ahead window.
  */
 export function computeDueStats(
   entries: WordEntry[],
   now = Date.now(),
   dailyNewLimit = getSavedDailyNewLimit()
 ): DueStats {
-  const studyDayStart = getAnkiStudyDayStart(now);
+  const studyDayStart = getStudyDayStart(now);
   let totalNewCount = 0;
   let newIntroducedToday = 0;
   let learningCount = 0;
@@ -614,7 +614,7 @@ export function computeDueStats(
         if (srs.nextReview <= now) {
           learningDueNow++;
           learningCount++;
-        } else if (srs.nextReview <= now + ANKI_LEARN_AHEAD_MS) {
+        } else if (srs.nextReview <= now + SRS_LEARN_AHEAD_MS) {
           learningCount++;
         } else if (nextDueAt === null || srs.nextReview < nextDueAt) {
           nextDueAt = srs.nextReview;
