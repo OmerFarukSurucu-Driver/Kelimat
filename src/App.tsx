@@ -1,6 +1,4 @@
 import React, {
-  Suspense,
-  lazy,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -32,10 +30,15 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { LanguageSwitcher, useI18n } from './i18n/I18nContext';
 import { AuthGateView } from './components/AuthGateView';
 import { DailyFlowView } from './components/DailyFlowView';
+import DetailIndexCardModal from './components/DetailIndexCardModal';
+import EntryFormModal from './components/EntryFormModal';
 import { IntroSplash } from './components/IntroSplash';
 import { KuficLogo } from './components/KuficLogo';
 import { BlobImage } from './components/MediaWidgets';
+import SettingsModal from './components/SettingsModal';
+import SpacedReviewView from './components/SpacedReviewView';
 import { TagsView } from './components/TagsView';
+import WordGraphView from './components/WordGraphView';
 import { DEFAULT_PRESS_SOURCES } from './constants/kelimat';
 import {
   deleteCloudEntry,
@@ -70,13 +73,6 @@ import {
   setReminderEnabled as persistReminderEnabled,
   snoozeReminder,
 } from './utils/srs';
-
-// Code-split heavy views and modals for faster initial load
-const SpacedReviewView = lazy(() => import('./components/SpacedReviewView'));
-const WordGraphView = lazy(() => import('./components/WordGraphView'));
-const DetailIndexCardModal = lazy(() => import('./components/DetailIndexCardModal'));
-const EntryFormModal = lazy(() => import('./components/EntryFormModal'));
-const SettingsModal = lazy(() => import('./components/SettingsModal'));
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -1506,42 +1502,26 @@ export default function App() {
             onEditEntry={setEditingEntry}
           />
         ) : activeTab === 'graph' ? (
-          <Suspense
-            fallback={
-              <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-                {t('loadingGraphModule')}
-              </div>
-            }
-          >
-            <WordGraphView
-              allEntries={entries}
-              entries={filteredEntries}
-              darkMode={darkMode}
-              focusEntryId={graphFocusEntryId}
-              onFocusEntry={setGraphFocusEntryId}
-              onOpenDetailCard={setDetailEntryId}
-              onCreateNew={() => setEditingEntry('new')}
-            />
-          </Suspense>
+          <WordGraphView
+            allEntries={entries}
+            entries={filteredEntries}
+            darkMode={darkMode}
+            focusEntryId={graphFocusEntryId}
+            onFocusEntry={setGraphFocusEntryId}
+            onOpenDetailCard={setDetailEntryId}
+            onCreateNew={() => setEditingEntry('new')}
+          />
         ) : (
-          <Suspense
-            fallback={
-              <div className="py-24 text-center font-mono-swiss text-xs uppercase tracking-widest text-[var(--text-secondary)]">
-                {t('loadingReviewModule')}
-              </div>
-            }
-          >
-            <SpacedReviewView
-              entries={entries}
-              dueStats={dueStats}
-              dailyNewLimit={dailyNewLimit}
-              onChangeDailyNewLimit={handleChangeDailyNewLimit}
-              reminderEnabled={reminderEnabled}
-              onToggleReminder={handleToggleReminder}
-              onUpdateEntry={handleUpdateEntrySilent}
-              onOpenLightbox={setLightboxBlob}
-            />
-          </Suspense>
+          <SpacedReviewView
+            entries={entries}
+            dueStats={dueStats}
+            dailyNewLimit={dailyNewLimit}
+            onChangeDailyNewLimit={handleChangeDailyNewLimit}
+            reminderEnabled={reminderEnabled}
+            onToggleReminder={handleToggleReminder}
+            onUpdateEntry={handleUpdateEntrySilent}
+            onOpenLightbox={setLightboxBlob}
+          />
         )}
         </div>
       </main>
@@ -1612,56 +1592,54 @@ export default function App() {
         </button>
       </nav>
 
-      {/* LAZY-LOADED MODALS */}
-      <Suspense fallback={null}>
-        {activeDetailEntry && (
-          <DetailIndexCardModal
-            entry={activeDetailEntry}
-            pressSources={pressSources}
-            findEntryByArabic={findEntryByArabic}
-            onJumpToEntry={setDetailEntryId}
-            onViewInGraph={() => handleViewInGraph(activeDetailEntry.id)}
-            onClose={() => setDetailEntryId(null)}
-            onEdit={() => setEditingEntry(activeDetailEntry)}
-            onDelete={() => handleDeleteEntry(activeDetailEntry.id)}
-            onUpdateEntry={handleUpdateEntrySilent}
-            onOpenLightbox={setLightboxBlob}
-            showToast={showToast}
-          />
-        )}
+      {/* MODALS (statically bundled for instant open & 100% offline / deploy-safe reliability) */}
+      {activeDetailEntry && (
+        <DetailIndexCardModal
+          entry={activeDetailEntry}
+          pressSources={pressSources}
+          findEntryByArabic={findEntryByArabic}
+          onJumpToEntry={setDetailEntryId}
+          onViewInGraph={() => handleViewInGraph(activeDetailEntry.id)}
+          onClose={() => setDetailEntryId(null)}
+          onEdit={() => setEditingEntry(activeDetailEntry)}
+          onDelete={() => handleDeleteEntry(activeDetailEntry.id)}
+          onUpdateEntry={handleUpdateEntrySilent}
+          onOpenLightbox={setLightboxBlob}
+          showToast={showToast}
+        />
+      )}
 
-        {editingEntry && (
-          <EntryFormModal
-            key={editingEntry === 'new' ? 'new' : editingEntry.id}
-            initialEntry={editingEntry === 'new' ? null : editingEntry}
-            pressSources={pressSources}
-            onClose={() => setEditingEntry(null)}
-            onSave={handleSaveEntry}
-            showToast={showToast}
-          />
-        )}
+      {editingEntry && (
+        <EntryFormModal
+          key={editingEntry === 'new' ? 'new' : editingEntry.id}
+          initialEntry={editingEntry === 'new' ? null : editingEntry}
+          pressSources={pressSources}
+          onClose={() => setEditingEntry(null)}
+          onSave={handleSaveEntry}
+          showToast={showToast}
+        />
+      )}
 
-        {showSettings && (
-          <SettingsModal
-            userEmail={authUser.email || undefined}
-            userName={userDisplayName}
-            legacyLocalCount={legacyLocalCount}
-            onMigrateLegacyLocal={handleMigrateLegacyLocal}
-            syncing={syncing}
-            lastSyncedAt={lastSyncedAt}
-            onSyncNow={() => handleSyncNow()}
-            onChangeDailyNewLimit={handleChangeDailyNewLimit}
-            onSignOut={handleSignOut}
-            entries={entries}
-            pressSources={pressSources}
-            onUpdateEntry={handleUpdateEntrySilent}
-            onUpdateCustomSources={handleUpdateCustomSources}
-            onImportEntries={handleImportEntries}
-            onClose={() => setShowSettings(false)}
-            showToast={showToast}
-          />
-        )}
-      </Suspense>
+      {showSettings && (
+        <SettingsModal
+          userEmail={authUser.email || undefined}
+          userName={userDisplayName}
+          legacyLocalCount={legacyLocalCount}
+          onMigrateLegacyLocal={handleMigrateLegacyLocal}
+          syncing={syncing}
+          lastSyncedAt={lastSyncedAt}
+          onSyncNow={() => handleSyncNow()}
+          onChangeDailyNewLimit={handleChangeDailyNewLimit}
+          onSignOut={handleSignOut}
+          entries={entries}
+          pressSources={pressSources}
+          onUpdateEntry={handleUpdateEntrySilent}
+          onUpdateCustomSources={handleUpdateCustomSources}
+          onImportEntries={handleImportEntries}
+          onClose={() => setShowSettings(false)}
+          showToast={showToast}
+        />
+      )}
 
       {/* LIGHTBOX OVERLAY */}
       {lightboxBlob && (

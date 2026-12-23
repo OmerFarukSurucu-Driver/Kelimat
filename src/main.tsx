@@ -5,6 +5,54 @@ import App from './App';
 import { I18nProvider } from './i18n/I18nContext';
 import './index.css';
 
+// Recover cleanly if a stale Service Worker or mid-deploy chunk preload ever fails
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  window.location.reload();
+});
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex items-center justify-center p-6">
+          <div className="max-w-sm w-full border-t-2 border-t-[var(--signal-red)] border-x border-b border-[var(--border-strong)] bg-[var(--bg-elevated)] p-6 space-y-4">
+            <div className="font-mono-swiss text-xs font-semibold uppercase tracking-widest text-[var(--signal-red)]">
+              KELİMAT
+            </div>
+            <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+              Yeni sürüm güncellenirken geçici bir ekran hatası oluştu.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full h-10 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold uppercase tracking-wider transition-colors"
+            >
+              Sayfayı Yenile
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // In dev mode (or localhost), actively clear any previously registered Service Worker & caches
 // so code/data updates ALWAYS appear immediately without stale SW cache!
 if ('serviceWorker' in navigator) {
@@ -28,8 +76,10 @@ if ('serviceWorker' in navigator) {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <I18nProvider>
-      <App />
-    </I18nProvider>
+    <AppErrorBoundary>
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    </AppErrorBoundary>
   </React.StrictMode>
 );
