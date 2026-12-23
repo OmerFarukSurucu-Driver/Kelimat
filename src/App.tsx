@@ -9,7 +9,11 @@ import React, {
 import {
   Calendar,
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   Layers,
+  Loader2,
   LogOut,
   Menu,
   Moon,
@@ -143,6 +147,15 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [lightboxBlob, setLightboxBlob] = useState<Blob | string | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(() =>
+    typeof window !== 'undefined' &&
+    (window.location.hash.includes('type=recovery') || window.location.search.includes('type=recovery'))
+  );
+  const [newPassword, setNewPassword] = useState('');
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -272,7 +285,11 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = sb.auth.onAuthStateChange((_event, session) => {
+    } = sb.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryOpen(true);
+        setShowIntro(false);
+      }
       const nextUser = session?.user ?? null;
       setAuthUser((prev) => {
         if (
@@ -885,6 +902,41 @@ export default function App() {
     setEditingEntry(null);
     showToast(t('toastSignedOut'));
   }, [showToast, t]);
+
+  const handleUpdateRecoveredPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError('');
+    if (newPassword.length < 6) {
+      setPasswordError(t('authErrPasswordMin'));
+      return;
+    }
+    if (newPassword !== newPasswordConfirm) {
+      setPasswordError(t('authErrPasswordMismatch'));
+      return;
+    }
+    const sb = getSupabaseClient();
+    if (!sb) {
+      setPasswordError(t('authErrGeneric'));
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      const { error } = await sb.auth.updateUser({ password: newPassword });
+      if (error) {
+        setPasswordError(error.message || t('authErrGeneric'));
+        return;
+      }
+      setNewPassword('');
+      setNewPasswordConfirm('');
+      setPasswordRecoveryOpen(false);
+      if (window.location.hash.includes('access_token') || window.location.hash.includes('type=recovery')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      showToast(t('authPasswordUpdatedToast'));
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
 
   if (authChecking) {
     return (
@@ -1660,6 +1712,104 @@ export default function App() {
             src={typeof lightboxBlob === 'string' ? lightboxBlob : undefined}
             className="max-w-full max-h-[90vh] object-contain border border-white"
           />
+        </div>
+      )}
+
+      {/* PASSWORD RECOVERY MODAL (opens automatically when arriving from reset email link) */}
+      {passwordRecoveryOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleUpdateRecoveredPassword}
+            className="bg-[var(--bg-elevated)] border-t-2 border-t-[var(--accent)] border-x border-b border-[var(--border-strong)] max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-mono-swiss text-xs uppercase tracking-widest text-[var(--accent-text)] font-semibold flex items-center gap-2">
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('authNewPasswordTitle')}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordRecoveryOpen(false)}
+                className="p-1 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)]"
+                aria-label={t('detailCloseTitle')}
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              {t('authNewPasswordDesc')}
+            </p>
+
+            {passwordError && (
+              <div className="p-3 border-s-[3px] border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-xs text-[var(--text-primary)]">
+                {passwordError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {t('authNewPasswordLabel')}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={t('authPasswordPlaceholder')}
+                    className="w-full ps-3 pe-10 h-10 text-base sm:text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    aria-label={showNewPassword ? t('authHidePassword') : t('authShowPassword')}
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {t('authNewPasswordConfirmLabel')}
+                </label>
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPasswordConfirm}
+                  onChange={(e) => setNewPasswordConfirm(e.target.value)}
+                  placeholder={t('authPasswordConfirmPlaceholder')}
+                  className="w-full px-3 h-10 text-base sm:text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPasswordRecoveryOpen(false)}
+                disabled={passwordBusy}
+                className="px-4 h-10 text-xs font-medium border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+              >
+                {t('cancelShort')}
+              </button>
+              <button
+                type="submit"
+                disabled={passwordBusy}
+                className="px-5 h-10 text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-60 inline-flex items-center gap-2 transition-colors"
+              >
+                {passwordBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {t('authUpdatePasswordBtn')}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

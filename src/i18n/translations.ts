@@ -208,6 +208,13 @@ export const TRANSLATIONS = {
     authErrRateLimit: 'Çok fazla deneme yapıldı. Lütfen 1 dakika bekleyip tekrar deneyin.',
     authErrInvalidEmail: 'Geçerli bir e-posta adresi girin.',
     authErrGeneric: 'Kimlik doğrulama sırasında bir hata oluştu.',
+    authNewPasswordTitle: 'YENİ ŞİFRE BELİRLE',
+    authNewPasswordDesc: 'Hesabınız için yeni bir şifre belirleyin (en az 6 karakter).',
+    authNewPasswordLabel: 'Yeni Şifre',
+    authNewPasswordConfirmLabel: 'Yeni Şifre (tekrar)',
+    authUpdatePasswordBtn: 'Şifreyi Güncelle',
+    authChangePasswordBtn: 'Şifre Değiştir',
+    authPasswordUpdatedToast: 'Şifreniz başarıyla güncellendi.',
 
     // Daily Flow & Calendar
     dailyArchiveTitle: 'Günlük Arşiv',
@@ -670,6 +677,13 @@ export const TRANSLATIONS = {
     authErrRateLimit: 'Too many attempts. Please wait a minute and try again.',
     authErrInvalidEmail: 'Please enter a valid email address.',
     authErrGeneric: 'An error occurred during authentication.',
+    authNewPasswordTitle: 'SET NEW PASSWORD',
+    authNewPasswordDesc: 'Choose a new password for your account (at least 6 characters).',
+    authNewPasswordLabel: 'New Password',
+    authNewPasswordConfirmLabel: 'Confirm New Password',
+    authUpdatePasswordBtn: 'Update Password',
+    authChangePasswordBtn: 'Change Password',
+    authPasswordUpdatedToast: 'Your password has been updated.',
 
     // Daily Flow & Calendar
     dailyArchiveTitle: 'Daily Archive',
@@ -1125,6 +1139,13 @@ export const TRANSLATIONS = {
     authErrRateLimit: 'محاولات كثيرة جداً. يرجى الانتظار دقيقة ثم المحاولة مجدداً.',
     authErrInvalidEmail: 'يرجى إدخال بريد إلكتروني صحيح.',
     authErrGeneric: 'حدث خطأ أثناء المصادقة.',
+    authNewPasswordTitle: 'تعيين كلمة مرور جديدة',
+    authNewPasswordDesc: 'اختر كلمة مرور جديدة لحسابك (6 أحرف على الأقل).',
+    authNewPasswordLabel: 'كلمة المرور الجديدة',
+    authNewPasswordConfirmLabel: 'تأكيد كلمة المرور الجديدة',
+    authUpdatePasswordBtn: 'تحديث كلمة المرور',
+    authChangePasswordBtn: 'تغيير كلمة المرور',
+    authPasswordUpdatedToast: 'تم تحديث كلمة المرور بنجاح.',
 
     // Daily Flow & Calendar
     dailyArchiveTitle: 'السجل اليومي',

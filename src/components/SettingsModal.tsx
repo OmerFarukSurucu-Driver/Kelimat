@@ -30,6 +30,7 @@ import {
   type AIQuotaInfo,
 } from '../services/aiPressService';
 import { downloadCloudMediaBlob } from '../services/cloudSyncService';
+import { getSupabaseClient } from '../services/supabaseClient';
 import type { PressContext, PressSource, WordEntry } from '../types/kelimat';
 import { generateId, getTodayDateKey, stripHarakat } from '../utils/arabic';
 import { base64ToBlob, blobToBase64 } from '../utils/db';
@@ -87,6 +88,14 @@ export default function SettingsModal({
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  // Change Password inline state
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [nextPass, setNextPass] = useState('');
+  const [nextPassConfirm, setNextPassConfirm] = useState('');
+  const [showNextPass, setShowNextPass] = useState(false);
+  const [passBusy, setPassBusy] = useState(false);
+  const [passErr, setPassErr] = useState('');
+
   // AI & Free Tier Settings
   const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
   const [showKey, setShowKey] = useState(false);
@@ -116,6 +125,38 @@ export default function SettingsModal({
       cancelBatchRef.current = true;
     };
   }, []);
+
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassErr('');
+    if (nextPass.length < 6) {
+      setPassErr(t('authErrPasswordMin'));
+      return;
+    }
+    if (nextPass !== nextPassConfirm) {
+      setPassErr(t('authErrPasswordMismatch'));
+      return;
+    }
+    const sb = getSupabaseClient();
+    if (!sb) {
+      setPassErr(t('authErrGeneric'));
+      return;
+    }
+    setPassBusy(true);
+    try {
+      const { error } = await sb.auth.updateUser({ password: nextPass });
+      if (error) {
+        setPassErr(error.message || t('authErrGeneric'));
+        return;
+      }
+      setNextPass('');
+      setNextPassConfirm('');
+      setShowChangePassword(false);
+      showToast(t('authPasswordUpdatedToast'));
+    } finally {
+      setPassBusy(false);
+    }
+  };
 
   const handleSaveAISettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -492,15 +533,96 @@ export default function SettingsModal({
                 </div>
               </div>
 
-              {lastSyncedAt && (
-                <div className="font-mono-swiss text-[10px] text-[var(--text-muted)]">
-                  {t('syncLastAt', {
-                    time: new Date(lastSyncedAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  })}
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {lastSyncedAt ? (
+                  <div className="font-mono-swiss text-[10px] text-[var(--text-muted)]">
+                    {t('syncLastAt', {
+                      time: new Date(lastSyncedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    })}
+                  </div>
+                ) : (
+                  <span />
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChangePassword((v) => !v);
+                    setPassErr('');
+                  }}
+                  className="text-[11px] font-medium text-[var(--accent-text)] hover:underline inline-flex items-center gap-1"
+                >
+                  <KeyRound className="w-3 h-3" aria-hidden="true" />
+                  {t('authChangePasswordBtn')}
+                </button>
+              </div>
+
+              {showChangePassword && (
+                <form
+                  onSubmit={handleUpdatePassword}
+                  className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5"
+                >
+                  {passErr && (
+                    <div className="p-2 border-s-2 border-[var(--signal-red)] bg-[var(--signal-red-soft)] text-[11px] text-[var(--text-primary)]">
+                      {passErr}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="relative">
+                      <input
+                        type={showNextPass ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={nextPass}
+                        onChange={(e) => setNextPass(e.target.value)}
+                        placeholder={t('authNewPasswordLabel')}
+                        className="w-full ps-2.5 pe-8 h-9 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNextPass((v) => !v)}
+                        className="absolute end-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        aria-label={showNextPass ? t('authHidePassword') : t('authShowPassword')}
+                      >
+                        {showNextPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <input
+                      type={showNextPass ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={nextPassConfirm}
+                      onChange={(e) => setNextPassConfirm(e.target.value)}
+                      placeholder={t('authNewPasswordConfirmLabel')}
+                      className="w-full px-2.5 h-9 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowChangePassword(false);
+                        setPassErr('');
+                      }}
+                      className="px-3 h-8 text-[11px] border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+                    >
+                      {t('cancelShort')}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={passBusy}
+                      className="px-3.5 h-8 text-[11px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white disabled:opacity-60 inline-flex items-center gap-1.5"
+                    >
+                      {passBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {t('authUpdatePasswordBtn')}
+                    </button>
+                  </div>
+                </form>
               )}
 
               {legacyLocalCount > 0 && onMigrateLegacyLocal && (
