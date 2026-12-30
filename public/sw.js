@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kelimat-shell-v18';
+const CACHE_NAME = 'kelimat-shell-v19';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,7 +14,15 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((asset) =>
+            fetch(asset, { cache: 'no-cache' })
+              .then((resp) => (resp.ok ? cache.put(asset, resp) : undefined))
+              .catch(() => undefined)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -47,10 +55,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML & JSON data so updates always arrive immediately
+  // Network-first (bypassing 10-min GitHub Pages HTTP cache) for HTML & JSON data
+  // so mobile PWA updates arrive immediately on open/refresh
   if (request.mode === 'navigate' || url.pathname.endsWith('.json')) {
     event.respondWith(
-      fetch(request)
+      fetch(request.url, { cache: 'no-cache' })
         .then((response) => {
           if (response && response.status === 200) {
             const copy = response.clone();
