@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRightLeft, Bell, BellOff, Clock, Eye, RotateCcw } from 'lucide-react';
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
-import { highlightArabicSentence, maskArabicSentence } from '../utils/arabic';
+import { highlightArabicSentence, maskArabicSentence, parseMeanings } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import {
   SRS_LEARN_AHEAD_MS,
@@ -644,9 +644,45 @@ export default function SpacedReviewView({
               {currentCard.word}
             </div>
           ) : (
-            <div className="font-display text-xl sm:text-3xl [@media(max-height:520px)]:text-xl font-bold text-[var(--text-primary)] mb-4 [@media(max-height:520px)]:mb-2 break-words">
-              {currentCard.meaning}
-            </div>
+            (() => {
+              const senses = parseMeanings(currentCard.meaning);
+              if (senses.length > 1) {
+                return (
+                  <ol className="max-w-lg mx-auto text-start divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-app)] mb-4 [@media(max-height:520px)]:mb-2">
+                    {senses.map((s, idx) => (
+                      <li key={idx} className="px-3 py-2 flex items-baseline gap-2.5">
+                        <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span
+                          dir="auto"
+                          className={`flex-1 font-bold text-[var(--text-primary)] break-words ${
+                            isPredominantlyArabic(s)
+                              ? 'font-arabic text-xl sm:text-2xl leading-relaxed'
+                              : 'font-display text-base sm:text-xl'
+                          }`}
+                        >
+                          {s}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                );
+              }
+              const single = senses[0] || currentCard.meaning;
+              return (
+                <div
+                  dir="auto"
+                  className={`font-bold text-[var(--text-primary)] mb-4 [@media(max-height:520px)]:mb-2 break-words ${
+                    isPredominantlyArabic(single)
+                      ? 'font-arabic text-2xl sm:text-4xl leading-relaxed'
+                      : 'font-display text-xl sm:text-3xl [@media(max-height:520px)]:text-xl'
+                  }`}
+                >
+                  {single}
+                </div>
+              );
+            })()
           )}
 
           {direction === 'ar-tr' && (currentCard.audioBlob || currentCard.audioUrl) && (
@@ -689,16 +725,57 @@ export default function SpacedReviewView({
             <div className="p-4 sm:p-8 bg-[var(--bg-surface)]/50 space-y-5">
               <div className="text-center">
                 {direction === 'ar-tr' ? (
-                  <div className="text-lg sm:text-xl font-bold text-[var(--text-primary)] break-words">
-                    {currentCard.meaning}
-                  </div>
+                  (() => {
+                    const senses = parseMeanings(currentCard.meaning);
+                    if (senses.length > 1) {
+                      return (
+                        <ol className="max-w-lg mx-auto text-start divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                          {senses.map((s, idx) => (
+                            <li key={idx} className="px-3 py-2 flex items-baseline gap-2.5">
+                              <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span
+                                dir="auto"
+                                className={`flex-1 font-bold text-[var(--text-primary)] break-words ${
+                                  isPredominantlyArabic(s)
+                                    ? 'font-arabic text-lg sm:text-xl leading-relaxed'
+                                    : 'text-base sm:text-lg'
+                                }`}
+                              >
+                                {s}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      );
+                    }
+                    const single = senses[0] || currentCard.meaning;
+                    return (
+                      <div
+                        dir="auto"
+                        className={`font-bold text-[var(--text-primary)] break-words ${
+                          isPredominantlyArabic(single)
+                            ? 'font-arabic text-xl sm:text-2xl leading-relaxed'
+                            : 'text-lg sm:text-xl'
+                        }`}
+                      >
+                        {single}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div dir="rtl" className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)] break-words leading-[1.55]">
                     {currentCard.word}
                   </div>
                 )}
                 {currentCard.nuance && (
-                  <p className="mt-2 text-xs text-[var(--text-secondary)] max-w-lg mx-auto leading-relaxed">
+                  <p
+                    dir="auto"
+                    className={`mt-2 text-[var(--text-secondary)] max-w-lg mx-auto leading-relaxed ${
+                      isPredominantlyArabic(currentCard.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
+                    }`}
+                  >
                     {currentCard.nuance}
                   </p>
                 )}
@@ -771,7 +848,14 @@ export default function SpacedReviewView({
                   <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                     {currentCard.prepositionUsages.map((u, idx) => (
                       <div key={idx} className="px-3 py-1.5 flex items-baseline justify-between gap-3">
-                        <span className="text-xs text-[var(--text-primary)]">{u.meaning}</span>
+                        <span
+                          dir="auto"
+                          className={`text-[var(--text-primary)] flex-1 ${
+                            isPredominantlyArabic(u.meaning || '') ? 'font-arabic-ui text-sm' : 'text-xs'
+                          }`}
+                        >
+                          {u.meaning}
+                        </span>
                         <span
                           dir="rtl"
                           className="font-arabic text-base font-bold text-[var(--accent-text)] shrink-0"

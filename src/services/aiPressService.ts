@@ -1,8 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
 import {
+  formatMeaningsForStorage,
   getTodayDateKey,
   isRealArticleUrl,
+  parseMeanings,
   stripHarakat,
 } from '../utils/arabic';
 import {
@@ -32,6 +34,7 @@ export interface AIEnrichData {
   vocalizedWord?: string;
   originalInput?: string;
   meaning?: string;
+  meanings?: string[];
   nuance?: string;
   typeTags?: string[];
   domainTags?: string[];
@@ -863,6 +866,7 @@ async function directMobileGeminiEnrich(params: {
   meaning?: string;
   forms?: string;
   typeTags?: string[];
+  preferredTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
   forceRefresh?: boolean;
@@ -871,10 +875,19 @@ async function directMobileGeminiEnrich(params: {
   const apiKey = getSavedGeminiKey();
   const quotaBefore = getClientDailyQuota();
 
+  const validTypeSetForInput = new Set<string>(TYPE_TAGS);
+  const explicitPreferredTags = Array.from(
+    new Set(
+      (params.preferredTags || []).filter((t): t is string => typeof t === 'string' && validTypeSetForInput.has(t))
+    )
+  );
   const MULTI_WORD_HINT_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
-  const inputTags = params.forceRefresh
-    ? (params.typeTags || []).filter((t) => MULTI_WORD_HINT_TAGS.has(t))
-    : params.typeTags || [];
+  const inputTags =
+    explicitPreferredTags.length > 0
+      ? explicitPreferredTags
+      : params.forceRefresh
+      ? (params.typeTags || []).filter((t) => MULTI_WORD_HINT_TAGS.has(t))
+      : params.typeTags || [];
   const classification = classifyArabicEntry(params.word, inputTags);
   const entryKind = classification.kind;
   const isDua = entryKind === 'dua';
@@ -909,7 +922,7 @@ async function directMobileGeminiEnrich(params: {
         meaning: params.meaning,
         forms: entryKind === 'single' ? params.forms : '',
         classification,
-        uiLang: params.uiLang || 'tr',
+        uiLang: 'ar',
       })
     : buildUnifiedLexiconPrompt({
         word: params.word,
@@ -921,7 +934,8 @@ async function directMobileGeminiEnrich(params: {
         allowedTypeTags: TYPE_TAGS,
         allowWebSearch: false,
         reanalyze: Boolean(params.forceRefresh),
-        uiLang: params.uiLang || 'tr',
+        preferredTags: explicitPreferredTags,
+        uiLang: 'ar',
       });
 
   // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks; Flash-Lite first!)
@@ -1173,15 +1187,35 @@ async function directMobileGeminiEnrich(params: {
       )
     )
   );
-  if (classification.isDefiniteNoun) {
-    cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
-    if (cleanTypeTags.length === 0) cleanTypeTags = ['İsim'];
-  }
-  if (entryKind === 'single' && cleanTypeTags.includes('Fiil') && cleanTypeTags.includes('İsim')) {
-    const looksLikeNounForms = /ج\./.test(formsStr);
-    cleanTypeTags = looksLikeNounForms
-      ? cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
-      : cleanTypeTags.filter((t) => t !== 'İsim');
+  // Honor user's explicitly selected tags first!
+  if (explicitPreferredTags.length > 0) {
+    const userWantsVerb =
+      explicitPreferredTags.includes('Fiil') || explicitPreferredTags.includes('Harf-i Cerli Fiil');
+    const userWantsNounLike =
+      !userWantsVerb &&
+      (explicitPreferredTags.includes('İsim') ||
+        explicitPreferredTags.includes('Sıfat') ||
+        explicitPreferredTags.includes('Zarf'));
+    for (const ut of explicitPreferredTags) {
+      if (!cleanTypeTags.includes(ut)) cleanTypeTags.unshift(ut);
+    }
+    if (userWantsVerb) {
+      cleanTypeTags = cleanTypeTags.filter((t) => t !== 'İsim' && t !== 'Sıfat' && t !== 'Zarf');
+      if (!cleanTypeTags.includes('Fiil')) cleanTypeTags.unshift('Fiil');
+    } else if (userWantsNounLike) {
+      cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+    }
+  } else {
+    if (classification.isDefiniteNoun) {
+      cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+      if (cleanTypeTags.length === 0) cleanTypeTags = ['İsim'];
+    }
+    if (entryKind === 'single' && cleanTypeTags.includes('Fiil') && cleanTypeTags.includes('İsim')) {
+      const looksLikeNounForms = /ج\./.test(formsStr);
+      cleanTypeTags = looksLikeNounForms
+        ? cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
+        : cleanTypeTags.filter((t) => t !== 'İsim');
+    }
   }
   const isNounOrAdjOnly =
     entryKind === 'single' &&
@@ -1197,6 +1231,23 @@ async function directMobileGeminiEnrich(params: {
     : String((parsed.morphology as any)?.preposition || '').trim() ||
       finalPrepUsages.map((u) => u.preposition).join(' / ');
 
+  const rawMeaningsArray: string[] = Array.isArray(parsed.meanings)
+    ? parsed.meanings
+        .filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m: string) => m.trim())
+    : [];
+  const primaryMeaningStr = String(parsed.meaning || '').trim();
+  const parsedMeanings = parseMeanings(
+    formatMeaningsForStorage(
+      rawMeaningsArray.length > 0
+        ? rawMeaningsArray
+        : primaryMeaningStr
+        ? [primaryMeaningStr]
+        : []
+    )
+  ).slice(0, 6);
+  const combinedMeaning = formatMeaningsForStorage(parsedMeanings) || primaryMeaningStr;
+
   return {
     mode: 'gemini-grounded',
     quota: quotaAfter,
@@ -1205,7 +1256,8 @@ async function directMobileGeminiEnrich(params: {
       canonicalWord,
       vocalizedWord: canonicalWord,
       originalInput: params.word,
-      meaning: String(parsed.meaning || '').trim(),
+      meaning: combinedMeaning,
+      meanings: parsedMeanings,
       nuance: String(parsed.nuance || '').trim(),
       typeTags: cleanTypeTags,
       domainTags: (Array.isArray(parsed.domainTags) ? parsed.domainTags : []).filter(
@@ -1260,6 +1312,7 @@ export async function enrichWordWithAI(params: {
   meaning?: string;
   forms?: string;
   typeTags?: string[];
+  preferredTags?: string[];
   domains?: string[];
   onlyContexts?: boolean;
   forceRefresh?: boolean;
@@ -1281,10 +1334,11 @@ export async function enrichWordWithAI(params: {
         meaning: params.meaning || '',
         forms: params.forms || '',
         typeTags: params.typeTags || [],
+        preferredTags: params.preferredTags || [],
         domains: params.domains || [],
         onlyContexts: Boolean(params.onlyContexts),
         forceRefresh: Boolean(params.forceRefresh),
-        uiLang: params.uiLang || 'tr',
+        uiLang: 'ar',
         apiKey,
         model,
       }),

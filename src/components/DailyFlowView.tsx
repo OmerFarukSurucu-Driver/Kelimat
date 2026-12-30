@@ -10,7 +10,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { WordEntry } from '../types/kelimat';
-import { getTodayDateKey } from '../utils/arabic';
+import { formatMeaningsInline, getTodayDateKey, parseMeanings } from '../utils/arabic';
+import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import { useI18n } from '../i18n/I18nContext';
 import { formatDateHeaderLocalized } from '../i18n/translations';
 import { CalendarOverview } from './CalendarOverview';
@@ -29,6 +30,9 @@ export const WordListRow = React.memo(function WordListRow({
 }: WordListRowProps) {
   const { t, tTag } = useI18n();
   const allTags = entry.typeTags || [];
+  const meaningParts = parseMeanings(entry.meaning);
+  const displayMeaning = formatMeaningsInline(entry.meaning);
+  const meaningIsArabic = isPredominantlyArabic(displayMeaning);
   const ctxCount = (entry.contexts || []).length;
   const root = entry.morphology?.root?.trim();
   const hasPhoto = Boolean(entry.imageBlob || entry.imageUrl);
@@ -48,10 +52,20 @@ export const WordListRow = React.memo(function WordListRow({
     >
       {/* Meaning, Subtle Tags & Meta */}
       <div className="order-2 sm:order-1 flex-1 min-w-0">
-        <div className="text-[14.5px] font-medium text-[var(--text-primary)] leading-snug line-clamp-2 sm:truncate">
-          {entry.meaning}
+        <div
+          dir="auto"
+          className={`font-medium text-[var(--text-primary)] leading-snug line-clamp-2 sm:truncate ${
+            meaningIsArabic ? 'font-arabic-ui text-[15.5px]' : 'text-[14.5px]'
+          }`}
+        >
+          {displayMeaning}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {meaningParts.length > 1 && (
+            <span className="font-mono-swiss text-[10px] px-1.5 py-0.5 bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold">
+              {t('formMeaningsCountBadge', { count: meaningParts.length })}
+            </span>
+          )}
           {allTags.slice(0, 4).map((tag) => (
             <span
               key={tag}

@@ -13,7 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import type { WordEntry } from '../types/kelimat';
-import { getMatchCore, highlightArabicSentence, stripHarakat } from '../utils/arabic';
+import {
+  formatMeaningsInline,
+  getMatchCore,
+  highlightArabicSentence,
+  parseMeanings,
+  stripHarakat,
+} from '../utils/arabic';
+import { isPredominantlyArabic } from '../utils/normalizeEntry';
 import {
   createWordGraphSimulation,
   measureHubPlaque,
@@ -588,7 +595,7 @@ export default function WordGraphView({
           kind: 'entry',
           hubKind: hk,
           label: e.word,
-          sublabel: e.meaning,
+          sublabel: formatMeaningsInline(e.meaning),
           entry: e,
           x: sx,
           y: sy,
@@ -1572,8 +1579,15 @@ export default function WordGraphView({
                   <span>{getSRSStatusLabel(selectedEntry.srs?.status, lang)}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                  <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug min-w-0 break-words">
-                    {selectedEntry.meaning}
+                  <div
+                    dir="auto"
+                    className={`font-semibold text-[var(--text-primary)] leading-snug min-w-0 break-words ${
+                      isPredominantlyArabic(selectedEntry.meaning)
+                        ? 'font-arabic-ui text-base'
+                        : 'text-sm'
+                    }`}
+                  >
+                    {formatMeaningsInline(selectedEntry.meaning)}
                   </div>
                   <div
                     dir="rtl"
@@ -1613,8 +1627,33 @@ export default function WordGraphView({
                 )}
               </div>
 
+              {parseMeanings(selectedEntry.meaning).length > 1 && (
+                <ol className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-app)]">
+                  {parseMeanings(selectedEntry.meaning).map((m, idx) => (
+                    <li key={idx} className="px-2.5 py-1.5 flex items-baseline gap-2">
+                      <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span
+                        dir="auto"
+                        className={`flex-1 text-[var(--text-primary)] ${
+                          isPredominantlyArabic(m) ? 'font-arabic-ui text-sm' : 'text-xs'
+                        }`}
+                      >
+                        {m}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
               {selectedEntry.nuance && (
-                <p className="text-[var(--text-secondary)] leading-relaxed">
+                <p
+                  dir="auto"
+                  className={`text-[var(--text-secondary)] leading-relaxed ${
+                    isPredominantlyArabic(selectedEntry.nuance) ? 'font-arabic-ui text-sm' : ''
+                  }`}
+                >
                   {selectedEntry.nuance}
                 </p>
               )}

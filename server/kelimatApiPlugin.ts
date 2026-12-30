@@ -1383,6 +1383,7 @@ async function callGeminiEnrich(params: {
   meaning?: string;
   forms?: string;
   typeTags?: string[];
+  preferredTags?: string[];
   domains: string[];
   onlyContexts?: boolean;
   reanalyze?: boolean;
@@ -1396,26 +1397,30 @@ async function callGeminiEnrich(params: {
     meaning,
     forms,
     typeTags: inputTypeTags = [],
+    preferredTags: rawPreferredTags = [],
     domains,
     onlyContexts = false,
     reanalyze = false,
-    uiLang = 'tr',
     preFetchedContexts,
   } = params;
-  const classification = classifyArabicEntry(word, inputTypeTags);
+  const explicitPreferredTags = Array.from(
+    new Set(rawPreferredTags.filter((t) => typeof t === 'string' && TYPE_TAGS.includes(t)))
+  );
+  const activeTags = explicitPreferredTags.length > 0 ? explicitPreferredTags : inputTypeTags;
+  const classification = classifyArabicEntry(word, activeTags);
   const entryKind = classification.kind;
   const preferredDomains = domains
     .filter((d) => d && !d.includes('youglish') && !d.includes('reverso'))
     .slice(0, 8);
 
-  // Single fast structured JSON prompt (~1-2s, zero Google Search grounding 429 errors!)
+  // Single fast structured JSON prompt (~1-2s, always Arabic Fusha definitions!)
   const promptText = onlyContexts
     ? buildFreshContextsPrompt({
         word,
         meaning,
         forms: entryKind === 'single' ? forms : '',
         classification,
-        uiLang,
+        uiLang: 'ar',
       })
     : buildUnifiedLexiconPrompt({
         word,
@@ -1427,7 +1432,8 @@ async function callGeminiEnrich(params: {
         allowedTypeTags: TYPE_TAGS,
         allowWebSearch: false,
         reanalyze,
-        uiLang,
+        preferredTags: explicitPreferredTags,
+        uiLang: 'ar',
       });
 
   // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks; Flash-Lite first!)
@@ -1670,17 +1676,36 @@ async function callGeminiEnrich(params: {
       )
     : [];
   const rawFormsOut = String((parsedObj.morphology as any)?.forms || '').trim();
-  // Hard grammatical safeguard: a definite "الـ..." word is NEVER a verb!
-  if (classification.isDefiniteNoun) {
-    typeTags = typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
-    if (typeTags.length === 0) typeTags = ['İsim'];
-  }
-  // Resolve contradictory Fiil + İsim tags on single words based on actual morphology forms
-  if (entryKind === 'single' && typeTags.includes('Fiil') && typeTags.includes('İsim')) {
-    const looksLikeNounForms = /ج\./.test(rawFormsOut);
-    typeTags = looksLikeNounForms
-      ? typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
-      : typeTags.filter((t) => t !== 'İsim');
+  if (explicitPreferredTags.length > 0) {
+    const userWantsVerb =
+      explicitPreferredTags.includes('Fiil') || explicitPreferredTags.includes('Harf-i Cerli Fiil');
+    const userWantsNounLike =
+      !userWantsVerb &&
+      (explicitPreferredTags.includes('İsim') ||
+        explicitPreferredTags.includes('Sıfat') ||
+        explicitPreferredTags.includes('Zarf'));
+    for (const ut of explicitPreferredTags) {
+      if (!typeTags.includes(ut)) typeTags.unshift(ut);
+    }
+    if (userWantsVerb) {
+      typeTags = typeTags.filter((t) => t !== 'İsim' && t !== 'Sıfat' && t !== 'Zarf');
+      if (!typeTags.includes('Fiil')) typeTags.unshift('Fiil');
+    } else if (userWantsNounLike) {
+      typeTags = typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+    }
+  } else {
+    // Hard grammatical safeguard: a definite "الـ..." word is NEVER a verb!
+    if (classification.isDefiniteNoun) {
+      typeTags = typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
+      if (typeTags.length === 0) typeTags = ['İsim'];
+    }
+    // Resolve contradictory Fiil + İsim tags on single words based on actual morphology forms
+    if (entryKind === 'single' && typeTags.includes('Fiil') && typeTags.includes('İsim')) {
+      const looksLikeNounForms = /ج\./.test(rawFormsOut);
+      typeTags = looksLikeNounForms
+        ? typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil')
+        : typeTags.filter((t) => t !== 'İsim');
+    }
   }
   const isNounOrAdjOnly =
     entryKind === 'single' &&
@@ -1707,11 +1732,31 @@ async function callGeminiEnrich(params: {
     : String((parsedObj.morphology as any)?.preposition || '').trim() ||
       prepositionUsages.map((u) => u.preposition).join(' / ');
 
+  const rawMeaningsArr: string[] = Array.isArray(parsedObj.meanings)
+    ? parsedObj.meanings
+        .filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m: string) => m.replace(/\r?\n+/g, ' ').trim())
+    : [];
+  const primaryMeaningStr = typeof parsedObj.meaning === 'string' ? parsedObj.meaning.trim() : '';
+  const dedupMeanings: string[] = [];
+  const seenMeaning = new Set<string>();
+  for (const item of rawMeaningsArr.length > 0 ? rawMeaningsArr : primaryMeaningStr ? [primaryMeaningStr] : []) {
+    const cleaned = item.replace(/^(?:[0-9\u0660-\u0669]+)\s*[.)-]\s*/, '').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seenMeaning.has(key)) continue;
+    seenMeaning.add(key);
+    dedupMeanings.push(cleaned);
+    if (dedupMeanings.length >= 6) break;
+  }
+  const combinedMeaning = dedupMeanings.join('\n') || primaryMeaningStr;
+
   return {
     canonicalWord,
     vocalizedWord: canonicalWord,
     originalInput: word,
-    meaning: typeof parsedObj.meaning === 'string' ? parsedObj.meaning.trim() : '',
+    meaning: combinedMeaning,
+    meanings: dedupMeanings,
     nuance: typeof parsedObj.nuance === 'string' ? parsedObj.nuance.trim() : '',
     typeTags,
     domainTags,
@@ -2027,11 +2072,12 @@ export function kelimatApiPlugin(): Plugin {
             const typeTags: string[] = Array.isArray(body.typeTags)
               ? body.typeTags.map((t: unknown) => String(t).trim()).filter(Boolean)
               : [];
+            const preferredTags: string[] = Array.isArray(body.preferredTags)
+              ? body.preferredTags.map((t: unknown) => String(t).trim()).filter(Boolean)
+              : [];
             const domains: string[] = Array.isArray(body.domains) ? body.domains : [];
             const onlyContexts = Boolean(body.onlyContexts);
             const forceRefresh = Boolean(body.forceRefresh);
-            const uiLang: 'tr' | 'en' | 'ar' =
-              body.uiLang === 'en' || body.uiLang === 'ar' ? body.uiLang : 'tr';
             const apiKey = String(body.apiKey || process.env.GEMINI_API_KEY || '').trim();
             const model = String(body.model || 'gemini-2.5-flash').trim();
 
@@ -2041,18 +2087,20 @@ export function kelimatApiPlugin(): Plugin {
               return;
             }
 
-            // When re-analyzing/correcting, ignore old single-word POS tags (Fiil/İsim/Sıfat/Zarf)
-            // so wrong previous tags never bias classification or Gemini!
             const MULTI_WORD_HINT_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
-            const effectiveTypeTags = forceRefresh
-              ? typeTags.filter((t) => MULTI_WORD_HINT_TAGS.has(t))
-              : typeTags;
+            const effectiveTypeTags =
+              preferredTags.length > 0
+                ? preferredTags
+                : forceRefresh
+                ? typeTags.filter((t) => MULTI_WORD_HINT_TAGS.has(t))
+                : typeTags;
 
             const entryClass = classifyArabicEntry(word, effectiveTypeTags);
             const contextStyle = entryClass.kind;
 
             // Serve cached AI/press enrichment unless user explicitly requested a fresh re-analysis (forceRefresh)
-            const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${uiLang}|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
+            const tagKey = preferredTags.slice().sort().join(',');
+            const enrichCacheKey = `${stripHarakat(word)}|${contextStyle}|${tagKey}|ar|${apiKey ? 'ai' : 'local'}|${onlyContexts ? 'ctx' : 'full'}`;
             const cachedEnrich = forceRefresh ? null : getCached(aiEnrichCache, enrichCacheKey);
             if (cachedEnrich) {
               res.statusCode = 200;
@@ -2113,10 +2161,11 @@ export function kelimatApiPlugin(): Plugin {
                   // NEVER poison Gemini with regex-guessed localMorph.forms or stale forms on re-analysis!
                   forms: forceRefresh ? '' : forms,
                   typeTags: effectiveTypeTags,
+                  preferredTags,
                   domains,
                   onlyContexts,
                   reanalyze: forceRefresh,
-                  uiLang,
+                  uiLang: 'ar',
                   preFetchedContexts: [],
                 });
                 const quotaAfter = incrementDailyQuota();

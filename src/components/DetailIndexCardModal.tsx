@@ -19,6 +19,7 @@ import {
   generateId,
   highlightArabicSentence,
   isRealArticleUrl,
+  parseMeanings,
   stripHarakat,
 } from '../utils/arabic';
 import { isPredominantlyArabic } from '../utils/normalizeEntry';
@@ -71,23 +72,18 @@ export default function DetailIndexCardModal({
     setAiInfo('');
     setAiIsWarning(false);
     try {
-      const isMultiWord = entry.word.trim().split(/\s+/).filter(Boolean).length >= 2;
-      const MULTI_WORD_TAGS = new Set(['Mesel', 'Kalıp', 'Tabir', 'Eşdizim', 'Dua / Nezaket']);
-      const hintTags = onlyContexts
-        ? entry.typeTags || []
-        : isMultiWord
-        ? (entry.typeTags || []).filter((t) => MULTI_WORD_TAGS.has(t))
-        : [];
+      const selectedCardTags = entry.typeTags || [];
 
       const res = await enrichWordWithAI({
         word: entry.word,
         meaning: entry.meaning,
         forms: onlyContexts ? entry.morphology?.forms || '' : '',
-        typeTags: hintTags,
+        typeTags: selectedCardTags,
+        preferredTags: selectedCardTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
         forceRefresh: true,
-        uiLang: lang,
+        uiLang: 'ar',
       });
 
       const isFullAI = res.mode === 'gemini-grounded';
@@ -122,8 +118,8 @@ export default function DetailIndexCardModal({
           ? {}
           : isFullAI
           ? {
-              // Full Gemini tashih: replace and correct POS tags, root, forms, prepositions, synonyms, antonyms
-              meaning: entry.meaning || res.data.meaning || '',
+              // Full Gemini tashih: refresh Arabic definition(s), tags, root, forms, prepositions, synonyms, antonyms
+              meaning: res.data.meaning || entry.meaning || '',
               typeTags: Array.isArray(res.data.typeTags) ? res.data.typeTags : entry.typeTags || [],
               domainTags: [],
               nuance: res.data.nuance !== undefined ? res.data.nuance || '' : entry.nuance || '',
@@ -363,14 +359,58 @@ export default function DetailIndexCardModal({
             {/* Meaning, Nuance, Morphology */}
             <div className="p-5 sm:p-6 space-y-4">
               <div>
-                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-1">
+                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-1.5">
                   {t('detailMeaningLabel')}
                 </div>
-                <div className="text-base font-semibold text-[var(--text-primary)]">
-                  {entry.meaning}
-                </div>
+                {(() => {
+                  const meaningList = parseMeanings(entry.meaning);
+                  if (meaningList.length > 1) {
+                    return (
+                      <ol className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-app)]">
+                        {meaningList.map((m, idx) => {
+                          const isAr = isPredominantlyArabic(m);
+                          return (
+                            <li
+                              key={idx}
+                              className="px-3 py-2 flex items-baseline gap-2.5"
+                            >
+                              <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span
+                                dir="auto"
+                                className={`flex-1 font-semibold text-[var(--text-primary)] ${
+                                  isAr ? 'font-arabic text-lg leading-relaxed' : 'text-[15px] leading-snug'
+                                }`}
+                              >
+                                {m}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    );
+                  }
+                  const singleText = meaningList[0] || entry.meaning;
+                  const isAr = isPredominantlyArabic(singleText);
+                  return (
+                    <div
+                      dir="auto"
+                      className={`font-semibold text-[var(--text-primary)] ${
+                        isAr ? 'font-arabic text-xl leading-relaxed' : 'text-base'
+                      }`}
+                    >
+                      {singleText}
+                    </div>
+                  );
+                })()}
                 {entry.nuance && (
-                  <p className="mt-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+                  <p
+                    dir="auto"
+                    className={`mt-2 text-[var(--text-secondary)] leading-relaxed ${
+                      isPredominantlyArabic(entry.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
+                    }`}
+                  >
                     {entry.nuance}
                   </p>
                 )}
@@ -427,7 +467,12 @@ export default function DetailIndexCardModal({
                         key={idx}
                         className="px-3 py-2 bg-[var(--bg-surface)] flex items-baseline justify-between gap-3"
                       >
-                        <span className="text-xs text-[var(--text-primary)] leading-snug">
+                        <span
+                          dir="auto"
+                          className={`text-[var(--text-primary)] leading-snug flex-1 ${
+                            isPredominantlyArabic(u.meaning || '') ? 'font-arabic-ui text-sm' : 'text-xs'
+                          }`}
+                        >
                           {u.meaning || '—'}
                         </span>
                         <span
@@ -763,7 +808,12 @@ export default function DetailIndexCardModal({
                       )}
 
                       {ctx.note && (
-                        <p className="mt-2 text-xs text-[var(--text-secondary)] border-s-2 border-[var(--border-subtle)] ps-3">
+                        <p
+                          dir="auto"
+                          className={`mt-2 text-[var(--text-secondary)] border-s-2 border-[var(--border-subtle)] ps-3 ${
+                            isPredominantlyArabic(ctx.note) ? 'font-arabic-ui text-sm' : 'text-xs'
+                          }`}
+                        >
                           {ctx.note}
                         </p>
                       )}

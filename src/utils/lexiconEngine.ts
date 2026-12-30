@@ -584,6 +584,7 @@ export function buildUnifiedLexiconPrompt(params: {
   allowedTypeTags: readonly string[];
   allowWebSearch: boolean;
   reanalyze?: boolean;
+  preferredTags?: string[];
   uiLang?: 'tr' | 'en' | 'ar';
 }): string {
   const {
@@ -594,17 +595,64 @@ export function buildUnifiedLexiconPrompt(params: {
     preferredDomains,
     preFetchedContexts,
     allowedTypeTags,
-    allowWebSearch,
     reanalyze = false,
-    uiLang = 'tr',
+    preferredTags = [],
   } = params;
 
-  const outputLangDirective =
-    uiLang === 'en'
-      ? '\n4. OUTPUT LANGUAGE (ENGLISH):\n   - Write "meaning", "nuance", "prepositionUsages[].meaning", and "contexts[].note" in concise, natural ENGLISH (Hans Wehr dictionary precision).\n   - Keep ALL Arabic fields ("canonicalWord", "vocalizedWord", "morphology", "synonyms", "antonyms", "contexts[].sentence") in vocalized Modern Standard Arabic, and keep "typeTags" strictly from the allowed canonical list above.'
-      : uiLang === 'ar'
-      ? '\n4. لغة الشرح (العربية الفصحى):\n   - اكتب الحقول "meaning" (تعريف معجمي موجز ودقيق بالفصحى)، و"nuance"، و"prepositionUsages[].meaning"، و"contexts[].note" باللغة العربية الفصحى الواضحة والمختصرة.\n   - أبقِ قيم "typeTags" حرفياً من القائمة المسموح بها أعلاه دون ترجمتها.'
-      : '';
+  const cleanPreferredTags = Array.from(
+    new Set(preferredTags.filter((tag) => allowedTypeTags.includes(tag)))
+  );
+
+  let userTagConstraintBlock = '';
+  if (cleanPreferredTags.length > 0) {
+    const wantsVerb =
+      cleanPreferredTags.includes('Fiil') || cleanPreferredTags.includes('Harf-i Cerli Fiil');
+    const wantsPrepVerb = cleanPreferredTags.includes('Harf-i Cerli Fiil');
+    const wantsNoun = cleanPreferredTags.includes('İsim') && !wantsVerb;
+    const wantsAdj = cleanPreferredTags.includes('Sıfat') && !wantsVerb;
+    const wantsAdv = cleanPreferredTags.includes('Zarf') && !wantsVerb;
+    const phraseTags = cleanPreferredTags.filter((t) =>
+      ['Tabir', 'Kalıp', 'Mesel', 'Eşdizim', 'Dua / Nezaket'].includes(t)
+    );
+
+    const specificRules: string[] = [];
+    if (phraseTags.length > 0) {
+      specificRules.push(
+        `- Kullanıcı [${phraseTags.join(', ')}] etiketini seçti: İfadeyi kesinlikle bu türde ve BÜTÜN hâliyle tahlil et; asla tek bir fiile indirgeme.`
+      );
+    } else if (wantsVerb) {
+      specificRules.push(
+        `- Kullanıcı [${cleanPreferredTags.join(', ')}] etiketini seçti: Bu kelimeyi KESİNLİKLE FİİL olarak tahlil et! "canonicalWord" harekeli 3. tekil eril MAZİ fiil olsun; "morphology.forms" 4 biçim ("الماضي / المضارع / الأمر / المصدر") olsun; "synonyms" ve "antonyms" fiil olsun; "typeTags" mutlaka ${
+          wantsPrepVerb ? '["Fiil", "Harf-i Cerli Fiil"]' : '["Fiil"]'
+        } içersin ve "İsim" ekleme.${
+          wantsPrepVerb
+            ? ' Ayrıca bu fiilin aldığı önemli harf-i cerleri ve her bir harf-i cerle kazandığı Arapça anlamları "prepositionUsages" dizisinde eksiksiz listele.'
+            : ''
+        }`
+      );
+    } else if (wantsNoun || wantsAdj || wantsAdv) {
+      const targetPos = wantsNoun ? 'İSİM (اسم)' : wantsAdj ? 'SIFAT (صفة)' : 'ZARF (ظرف)';
+      specificRules.push(
+        `- Kullanıcı [${cleanPreferredTags.join(', ')}] etiketini seçti: Bu kelimeyi KESİNLİKLE ${targetPos} olarak tahlil et! ASLA fiile/maziye çevirme; "canonicalWord" harekeli tekil ${targetPos} hâli olsun; "morphology.forms" isim/sıfat biçimleri ("المفرد / ج. الجمع" veya müzekker/müennes/çoğul) olsun; ASLA fiil çekimi yazma; "typeTags" yalnızca [${cleanPreferredTags
+          .map((t) => `"${t}"`)
+          .join(', ')}] olsun ve "Fiil"/"Harf-i Cerli Fiil" YAZMA.`
+      );
+    }
+
+    userTagConstraintBlock = `\n0. KULLANICININ SEÇTİĞİ ETİKET (EN YÜKSEK ÖNCELİKLİ KESİN KISIT):
+   - Kullanıcı bu kayıt için özellikle şu etiket(ler)i seçti: [${cleanPreferredTags.join(', ')}]
+   ${specificRules.join('\n   ')}
+   - Aşağıdaki genel varsayılan kurallar bu seçimle çelişirse DAİMA kullanıcının seçtiği etiket geçerlidir!\n`;
+  }
+
+  const outputLangDirective = `\n4. لغة الشرح (العربية الفصحى دائماً — إلزامي مهما كانت لغة الواجهة!):
+   - اكتب الحقول التالية **باللغة العربية الفصحى فقط** (أسلوب المعجم الوسيط: تعريف معجمي موجز ودقيق وواضح، وبلا ترجمة تركية أو إنجليزية نهائياً):
+     * "meaning": المعنى الأساسي المختصر والدقيق بالعربية الفصحى.
+     * "meanings": مصفوفة المعاني المستقلة بالعربية الفصحى. إن كان اللفظ مشتركاً لفظياً / ذا أجناس ومعانٍ متعددة متمايزة (مثل: عَيْن ← العضو الباصر / ينبوع الماء / الجاسوس / الذات والنفس، أو قَرْء، خَال، ضَرَبَ، عَقْد، سَاعَة) فأورد أهم المعاني المستقلة (2 إلى 5 معانٍ واضحة مرتبة من الأشهر إلى الأقل، كل معنى في عنصر مستقل). وإن كان للفظ معنى واحد رئيسي فاجعل المصفوفة من عنصر واحد يطابق "meaning".
+     * "nuance": ملاحظة الاستعمال والفروق الدقيقة بالعربية الفصحى المختصرة.
+     * "prepositionUsages[].meaning": المعنى المكتسب مع كل حرف جر بالعربية الفصحى المختصرة.
+     * "contexts[].note": ملاحظة سياقية موجزة بالعربية الفصحى.
+   - أبقِ قيم "typeTags" حرفياً من القائمة المسموح بها أعلاه (${allowedTypeTags.join(', ')}) دون ترجمتها.`;
 
   const { kind } = classification;
   const preferredList =
@@ -693,19 +741,20 @@ export function buildUnifiedLexiconPrompt(params: {
    - Tüm örneklerde "url": "" bırak, "category" alanına uygun alanı (Basın/Siyaset/Ekonomi/Hukuk/Edebiyat/Akademik) ve "note" alanına kısa kullanım notu ekle.`;
   }
 
-  return `Sen uzman bir Arapça-Türkçe sözlükbilimci (Hans Wehr / El-Mevrid düzeyinde) ve güncel Arap basını araştırmacısısın.
+  return `Sen uzman bir Arapça sözlükbilimci (El-Mu'cemü'l-Vasît / Lisânü'l-Arab düzeyinde) ve Fusha üslup uzmanısın.
 Girdi: "${word}"
 Tür sınıfı: ${kind.toUpperCase()}
-${meaning ? `Kullanıcı Türkçe anlamı (yalnızca Arapça kelimeyle uyumluysa ipucu olarak kullan; ilgisizse yok sayıp Arapça kelimenin gerçek anlamını yaz): "${meaning}"` : ''}
+${cleanPreferredTags.length > 0 ? `Kullanıcının seçtiği etiket(ler): ${cleanPreferredTags.join(', ')}` : ''}
+${meaning ? `Kullanıcı anlam ipucu (yalnızca Arapça kelimeyle uyumluysa ipucu olarak kullan; ilgisizse yok say ve Arapça kelimenin gerçek Arapça tanımını yaz): "${meaning}"` : ''}
 ${forms && kind === 'single' && !reanalyze ? `Bilinen çekimler: "${forms}"` : ''}
-${reanalyze ? 'MOD: BAĞIMSIZ TASHİH — Önceki hatalı kayıt verilerini dikkate almadan sözcük türünü (Fiil / İsim / Sıfat / Zarf), başlık biçimini, kökü, çekimleri, harf-i cerleri, eş anlamlıları ve zıt anlamlıları sıfırdan doğru biçimde üret.' : ''}
+${reanalyze ? 'MOD: BAĞIMSIZ TASHİH — Önceki hatalı kayıt verilerini dikkate almadan (ancak kullanıcının açıkça seçtiği etiket varsa ona kesinlikle uyarak) başlık biçimini, Arapça tanım(lar)ı, kökü, çekimleri, harf-i cerleri, eş anlamlıları ve zıt anlamlıları sıfırdan doğru biçimde üret.' : ''}
 Tercih edilen gazeteler: ${preferredList}
 ${preFetchedBlock}
-KESİN KURALLAR:
+KESİN KURALLAR:${userTagConstraintBlock}
 ${canonicalRule}
 2. SIKI ETİKETLEME ("typeTags"):
    - Yalnızca şu listeden KESİN uyanları seç: ${allowedTypeTags.join(', ')}
-   - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü seç.
+   - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü (veya kullanıcının seçtiği türü) kullan.
    - Uymuyorsa [] boş bırak; "domainTags" daima [] olsun.
 ${contextRule}${outputLangDirective}
 
@@ -714,6 +763,7 @@ YALNIZCA geçerli JSON döndür:
   "canonicalWord": "",
   "vocalizedWord": "",
   "meaning": "",
+  "meanings": [],
   "nuance": "",
   "typeTags": [],
   "domainTags": [],
@@ -745,14 +795,9 @@ export function buildFreshContextsPrompt(params: {
   classification: EntryClassification;
   uiLang?: 'tr' | 'en' | 'ar';
 }): string {
-  const { word, meaning = '', forms = '', classification, uiLang = 'tr' } = params;
+  const { word, meaning = '', forms = '', classification } = params;
   const isDua = classification.kind === 'dua';
-  const noteLang =
-    uiLang === 'en'
-      ? 'Write "note" in concise English.'
-      : uiLang === 'ar'
-      ? 'اكتب حقل "note" بالعربية الفصحى المختصرة.'
-      : 'Her örnekte "note" alanına kısa Türkçe kullanım notu yaz.';
+  const noteLang = 'اكتب حقل "note" دائماً باللغة العربية الفصحى المختصرة والواضحة.';
 
   return `Sen uzman bir Arapça dilbilimci ve üslupçusun.
 Kelime/İfade: "${word}"${meaning ? ` (Anlam: ${meaning})` : ''}${forms ? ` | Çekimler: ${forms}` : ''}

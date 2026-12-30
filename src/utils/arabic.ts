@@ -290,6 +290,49 @@ export function formatDateHeader(dateKey: string): {
   };
 }
 
+export function parseMeanings(raw?: string): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of raw.split(/\r?\n+/)) {
+    const cleaned = line
+      .trim()
+      .replace(/^(?:[0-9\u0660-\u0669]+)\s*[.)-]\s*/, '')
+      .trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function formatMeaningsForStorage(list: string[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const cleaned = String(item || '')
+      .replace(/\r?\n+/g, ' ')
+      .trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out.join('\n');
+}
+
+export function formatMeaningsInline(raw?: string): string {
+  const parts = parseMeanings(raw);
+  if (parts.length <= 1) return parts[0] || (raw || '').trim();
+  const joined = parts.join(' ');
+  const arCount = (joined.match(/[\u0600-\u06FF]/g) || []).length;
+  const latinCount = (joined.match(/[a-zA-ZçğıöşüÇĞİÖŞÜ]/g) || []).length;
+  return parts.join(arCount > latinCount ? ' ؛ ' : ' · ');
+}
+
 export function generateId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
