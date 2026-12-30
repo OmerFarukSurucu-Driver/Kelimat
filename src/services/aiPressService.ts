@@ -531,13 +531,12 @@ function getClientDailyQuota(): AIQuotaInfo {
   } catch {
     // ignore corrupt quota
   }
-  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - used);
   return {
     date: today,
     used,
-    dailyLimit: DAILY_AI_WORD_LIMIT,
-    remaining,
-    limitReached: remaining <= 0,
+    dailyLimit: 0,
+    remaining: 0,
+    limitReached: false,
   };
 }
 
@@ -552,13 +551,12 @@ function incrementClientDailyQuota(): AIQuotaInfo {
   } catch {
     // ignore storage error
   }
-  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - nextUsed);
   return {
     date: curr.date,
     used: nextUsed,
-    dailyLimit: DAILY_AI_WORD_LIMIT,
-    remaining,
-    limitReached: remaining <= 0,
+    dailyLimit: 0,
+    remaining: 0,
+    limitReached: false,
   };
 }
 
@@ -898,15 +896,6 @@ async function directMobileGeminiEnrich(params: {
       quota: quotaBefore,
       warning:
         'Tam tahlil (kök, çekim, harf-i cer ve Fusha örnek cümleler) için Ayarlar’dan ücretsiz Gemini API anahtarı ekleyin.',
-      data: { contexts: [] },
-    };
-  }
-
-  if (quotaBefore.limitReached) {
-    return {
-      mode: 'press-live-fallback',
-      quota: quotaBefore,
-      warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}).`,
       data: { contexts: [] },
     };
   }

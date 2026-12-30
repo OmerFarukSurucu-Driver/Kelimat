@@ -38,13 +38,12 @@ function readDailyQuota(): { date: string; used: number; dailyLimit: number; rem
   } catch {
     // ignore corrupt quota file and reset for today
   }
-  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - state.used);
   return {
     date: today,
     used: state.used,
-    dailyLimit: DAILY_AI_WORD_LIMIT,
-    remaining,
-    limitReached: remaining <= 0,
+    dailyLimit: 0,
+    remaining: 0,
+    limitReached: false,
   };
 }
 
@@ -60,13 +59,12 @@ function incrementDailyQuota(): { date: string; used: number; dailyLimit: number
   } catch {
     // ignore write error
   }
-  const remaining = Math.max(0, DAILY_AI_WORD_LIMIT - nextUsed);
   return {
     date: current.date,
     used: nextUsed,
-    dailyLimit: DAILY_AI_WORD_LIMIT,
-    remaining,
-    limitReached: remaining <= 0,
+    dailyLimit: 0,
+    remaining: 0,
+    limitReached: false,
   };
 }
 
@@ -2124,34 +2122,6 @@ export function kelimatApiPlugin(): Plugin {
             // 2. API-FIRST: When user has a Gemini API key, skip slow Bing RSS + HTML scraping completely!
             //    Go straight to ONE fast Gemini + Google Search Grounding call (~2-4s total!).
             if (apiKey) {
-              const quotaBefore = readDailyQuota();
-              if (quotaBefore.limitReached) {
-                res.statusCode = 200;
-                res.end(
-                  JSON.stringify({
-                    mode: 'press-live-fallback',
-                    quota: quotaBefore,
-                    warning: `Günlük ${DAILY_AI_WORD_LIMIT} kelimelik tahlil kotası doldu (${quotaBefore.used}/${DAILY_AI_WORD_LIMIT}).`,
-                    data: {
-                      canonicalWord: localMorph.canonicalWord,
-                      vocalizedWord: localMorph.canonicalWord,
-                      originalInput: word,
-                      meaning: localMorph.meaning || '',
-                      typeTags: localMorph.typeTags,
-                      domainTags: localMorph.domainTags,
-                      morphology: {
-                        root: localMorph.root,
-                        forms: localMorph.forms,
-                        preposition: localMorph.preposition,
-                      },
-                      prepositionUsages: localMorph.prepositionUsages,
-                      contexts: [],
-                    },
-                  })
-                );
-                return;
-              }
-
               try {
                 const aiResult = await callGeminiEnrich({
                   apiKey,

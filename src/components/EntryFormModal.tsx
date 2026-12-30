@@ -86,6 +86,13 @@ export default function EntryFormModal({
     Array.isArray(initialEntry?.contexts) ? initialEntry.contexts : []
   );
 
+  // Manual Context inline drawer inside EntryFormModal
+  const [showAddCtx, setShowAddCtx] = useState(false);
+  const [ctxSentence, setCtxSentence] = useState('');
+  const [ctxSource, setCtxSource] = useState(pressSources[0]?.name || 'El-Cezire');
+  const [ctxUrl, setCtxUrl] = useState('');
+  const [ctxNote, setCtxNote] = useState('');
+
   // AI Auto-Tag & Live Press State
   const [aiBusy, setAiBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -206,6 +213,28 @@ export default function EntryFormModal({
         note: c.note || '',
       }));
     return [...additions, ...existingList];
+  };
+
+  const handleAddManualContext = () => {
+    if (!ctxSentence.trim()) return;
+    const now = new Date();
+    const dateStr = `${String(now.getDate()).padStart(2, '0')}.${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}.${now.getFullYear()}`;
+    const newCtx: PressContext = {
+      id: generateId(),
+      sentence: ctxSentence.trim(),
+      source: ctxSource.trim() || 'Basın',
+      category: '',
+      date: dateStr,
+      url: ctxUrl.trim(),
+      note: ctxNote.trim(),
+    };
+    setContexts((prev) => [newCtx, ...prev]);
+    setCtxSentence('');
+    setCtxUrl('');
+    setCtxNote('');
+    setShowAddCtx(false);
   };
 
   const handleAIAnalyzeAndFetch = async () => {
@@ -572,14 +601,8 @@ export default function EntryFormModal({
 
                 {aiQuota && (
                   <div>
-                    <span
-                      className={`inline-block px-1.5 py-0.5 text-[10px] font-mono-swiss ${
-                        aiQuota.limitReached
-                          ? 'bg-[var(--signal-red)] text-white'
-                          : 'border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {t('formDailyQuota', { used: aiQuota.used, limit: aiQuota.dailyLimit })}
+                    <span className="inline-block px-1.5 py-0.5 text-[10px] font-mono-swiss border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)]">
+                      {t('formDailyQuota', { used: aiQuota.used })}
                     </span>
                   </div>
                 )}
@@ -843,16 +866,117 @@ export default function EntryFormModal({
             </div>
           </div>
 
-          {contexts.length > 0 && (
-            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
+          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
                   {t('formContextsHeading', { count: contexts.length })}
-                </div>
-                <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                  {t('formContextsSavedNote')}
                 </span>
+                {contexts.length > 0 && (
+                  <span className="hidden sm:inline font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                    · {t('formContextsSavedNote')}
+                  </span>
+                )}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowAddCtx((v) => !v)}
+                className="px-2 py-0.5 text-[10px] font-mono-swiss uppercase border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-ink)] hover:text-[var(--text-on-ink)] inline-flex items-center gap-1 transition-colors"
+              >
+                {showAddCtx ? (
+                  t('detailCloseAddCtx')
+                ) : (
+                  <>
+                    <Plus className="w-3 h-3" aria-hidden="true" />
+                    {t('detailAddManualCtx').replace(/^\+\s*/, '')}
+                  </>
+                )}
+              </button>
+            </div>
+
+            {showAddCtx && (
+              <div className="p-3 border border-[var(--border-strong)] bg-[var(--bg-surface)] space-y-2.5">
+                <div>
+                  <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                    {t('detailManualSentenceLabel')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    dir="rtl"
+                    value={ctxSentence}
+                    onChange={(e) => setCtxSentence(e.target.value)}
+                    placeholder={t('detailManualSentencePlaceholder')}
+                    className="w-full p-2 font-arabic text-base bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                      {t('detailManualSourceLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      list="form-press-source-suggestions"
+                      value={ctxSource}
+                      onChange={(e) => setCtxSource(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                    <datalist id="form-press-source-suggestions">
+                      {pressSources.map((s) => (
+                        <option key={s.id} value={s.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                      {t('detailManualUrlLabel')}
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={ctxUrl}
+                      onChange={(e) => setCtxUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-2.5 py-1.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                    {t('detailManualNoteLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={ctxNote}
+                    onChange={(e) => setCtxNote(e.target.value)}
+                    placeholder={t('detailManualNotePlaceholder')}
+                    className={`w-full px-2.5 py-1.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none ${
+                      isPredominantlyArabic(ctxNote) ? 'font-arabic-ui text-sm' : 'text-xs'
+                    }`}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCtx(false)}
+                    className="px-3 py-1 text-[11px] border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+                  >
+                    {t('cancelShort')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!ctxSentence.trim()}
+                    onClick={handleAddManualContext}
+                    className="px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wider bg-[var(--bg-ink)] text-[var(--text-on-ink)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors"
+                  >
+                    {t('detailSaveContext')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {contexts.length > 0 && (
               <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
                 {contexts.map((ctx) => {
                   const cleanSource = ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim();
@@ -889,6 +1013,16 @@ export default function EntryFormModal({
                         <p dir="rtl" className="font-arabic text-base text-[var(--text-primary)] leading-relaxed">
                           {ctx.sentence}
                         </p>
+                        {ctx.note && (
+                          <p
+                            dir="auto"
+                            className={`text-[var(--text-secondary)] border-s-2 border-[var(--border-subtle)] ps-2 ${
+                              isPredominantlyArabic(ctx.note) ? 'font-arabic-ui text-xs' : 'text-[11px]'
+                            }`}
+                          >
+                            {ctx.note}
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -902,8 +1036,8 @@ export default function EntryFormModal({
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">

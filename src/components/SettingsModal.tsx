@@ -698,13 +698,8 @@ export default function SettingsModal({
                 <span className="text-[var(--text-secondary)]">
                   {t('settingsDailyQuota', { date: quota.date })}
                 </span>
-                <span
-                  className={`font-semibold ${
-                    quota.limitReached ? 'text-[var(--signal-red)]' : 'text-[var(--accent-text)]'
-                  }`}
-                >
-                  {quota.used} / {quota.dailyLimit} (
-                  {t('settingsQuotaRemaining', { count: quota.remaining })})
+                <span className="font-semibold text-[var(--accent-text)]">
+                  {quota.used}
                 </span>
               </div>
             )}
