@@ -595,6 +595,46 @@ function tryParseClientJsonCandidate(raw: string): Record<string, unknown> | nul
   }
 }
 
+function recoverTruncatedSensesJson(raw: string): Record<string, unknown> | null {
+  const start = raw.indexOf('{');
+  if (start === -1) return null;
+  const sensesKeyIdx = raw.indexOf('"senses"', start);
+  if (sensesKeyIdx === -1) return null;
+  const arrStart = raw.indexOf('[', sensesKeyIdx);
+  if (arrStart === -1) return null;
+
+  let inString = false;
+  let escaped = false;
+  let braceDepth = 0;
+  let lastCompleteSenseEnd = -1;
+  for (let i = arrStart + 1; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (ch === '"' && !escaped) inString = false;
+      escaped = ch === '\\' ? !escaped : false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      escaped = false;
+    } else if (ch === '{') {
+      braceDepth++;
+    } else if (ch === '}') {
+      if (braceDepth > 0) {
+        braceDepth--;
+        if (braceDepth === 0) {
+          lastCompleteSenseEnd = i;
+        }
+      }
+    } else if (ch === ']' && braceDepth === 0) {
+      break;
+    }
+  }
+  if (lastCompleteSenseEnd === -1) return null;
+  const candidate = `${raw.slice(start, lastCompleteSenseEnd + 1)}]}`;
+  return tryParseClientJsonCandidate(candidate);
+}
+
 function extractJsonBlock(text: string): Record<string, unknown> | null {
   const fencedMatches = Array.from(text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
   for (let i = fencedMatches.length - 1; i >= 0; i--) {
@@ -639,6 +679,8 @@ function extractJsonBlock(text: string): Record<string, unknown> | null {
       }
     }
   }
+  const salvaged = recoverTruncatedSensesJson(trimmed);
+  if (salvaged) return salvaged;
   return null;
 }
 
@@ -930,9 +972,19 @@ async function directMobileGeminiEnrich(params: {
         uiLang: 'ar',
       });
 
-  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks; Flash-Lite first!)
+  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks)
+  // For exhaustive Ecnâs lexicography, prioritize full Flash (stronger classical dictionary recall)
+  // before Flash-Lite, while still falling back automatically if rate-limited!
+  const isEcnasMode = !params.onlyContexts && explicitPreferredTags.includes('Ecnâs');
   const keyHash = sanitizeApiKey(apiKey).slice(-12);
   let modelsToTry = await discoverClientFlashModels(apiKey);
+  if (isEcnasMode && modelsToTry.length > 1) {
+    const fullFlash = modelsToTry.filter((m) => !/lite/i.test(m));
+    const liteFlash = modelsToTry.filter((m) => /lite/i.test(m));
+    if (fullFlash.length > 0) {
+      modelsToTry = [...fullFlash, ...liteFlash];
+    }
+  }
   const providersToTry: Array<'aistudio' | 'vertex'> =
     confirmedClientAiStudioKeys.has(keyHash) || !apiKey.trim().startsWith('AQ.')
       ? ['aistudio']
@@ -946,14 +998,14 @@ async function directMobileGeminiEnrich(params: {
   ) => {
     const isGemma = modelId.toLowerCase().startsWith('gemma');
     const mobileGenConfig: Record<string, unknown> = {
-      temperature: params.onlyContexts ? 0.45 : 0.15,
-      maxOutputTokens: 8192,
+      temperature: params.onlyContexts ? 0.45 : isEcnasMode ? 0.2 : 0.15,
+      maxOutputTokens: isEcnasMode ? 16384 : 8192,
     };
     if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
-        mobileGenConfig.thinkingConfig = { thinkingBudget: 0 };
+        mobileGenConfig.thinkingConfig = { thinkingBudget: isEcnasMode ? 1024 : 0 };
       } else if (/^gemini-[3-9]/i.test(modelId)) {
-        mobileGenConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        mobileGenConfig.thinkingConfig = { thinkingLevel: isEcnasMode ? 'LOW' : 'MINIMAL' };
       }
     }
     if (!isGemma) {
@@ -965,7 +1017,7 @@ async function directMobileGeminiEnrich(params: {
     };
     const reqInfo = buildDirectGeminiRequest(apiKey, modelId, provider);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
+    const timer = setTimeout(() => ctrl.abort(), isEcnasMode ? 38000 : 16000);
     try {
       return await fetch(reqInfo.url, {
         method: 'POST',
@@ -1180,7 +1232,7 @@ async function directMobileGeminiEnrich(params: {
     )
   );
   // Honor user's explicitly selected tags first!
-  if (explicitPreferredTags.length > 0) {
+  if (explicitPreferredTags.length > 0 && !isEcnasMode) {
     const userWantsVerb =
       explicitPreferredTags.includes('Fiil') || explicitPreferredTags.includes('Harf-i Cerli Fiil');
     const userWantsNounLike =
@@ -1197,6 +1249,8 @@ async function directMobileGeminiEnrich(params: {
     } else if (userWantsNounLike) {
       cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
     }
+  } else if (isEcnasMode) {
+    if (!cleanTypeTags.includes('Ecnâs')) cleanTypeTags.unshift('Ecnâs');
   } else {
     if (classification.isDefiniteNoun) {
       cleanTypeTags = cleanTypeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
@@ -1232,7 +1286,8 @@ async function directMobileGeminiEnrich(params: {
       if (!rs || typeof rs !== 'object') continue;
       const sMeaning = String(rs.meaning || '').trim();
       if (!sMeaning) continue;
-      const sKey = sMeaning.toLowerCase();
+      const sVocalized = String(rs.vocalizedWord || '').trim() || canonicalWord;
+      const sKey = `${sVocalized.toLowerCase()}::${sMeaning.toLowerCase()}`;
       if (seenSenseMeanings.has(sKey)) continue;
       seenSenseMeanings.add(sKey);
 
@@ -1279,7 +1334,7 @@ async function directMobileGeminiEnrich(params: {
 
       parsedSenses.push({
         id: generateId(),
-        vocalizedWord: String(rs.vocalizedWord || '').trim() || canonicalWord,
+        vocalizedWord: sVocalized,
         meaning: sMeaning,
         nuance: String(rs.nuance || '').trim(),
         typeTags: sTags.length > 0 ? sTags : cleanTypeTags.filter((t) => t !== 'Ecnâs'),
@@ -1299,7 +1354,7 @@ async function directMobileGeminiEnrich(params: {
         ),
         contexts: sCtxs.map((c) => ({ ...c, id: generateId() })),
       });
-      if (parsedSenses.length >= 12) break;
+      if (parsedSenses.length >= 20) break;
     }
   }
 
@@ -1324,7 +1379,7 @@ async function directMobileGeminiEnrich(params: {
         ? [primaryMeaningStr]
         : []
     )
-  ).slice(0, 12);
+  ).slice(0, 20);
   const combinedMeaning = formatMeaningsForStorage(parsedMeanings) || primaryMeaningStr;
 
   const topContexts =

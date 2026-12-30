@@ -322,8 +322,12 @@ export default function EntryFormModal({
       !initialEntry || tagsTouched || !arabicWordChangedFromInitial ? typeTags : [];
 
     const currentMeaningCombined = formatMeaningsForStorage(senseDrafts.map((s) => s.meaning));
+    const isEcnasRequest = userSelectedTags.includes('Ecnâs');
+    const filledManualCount = senseDrafts.filter((s) => s.meaning.trim().length > 0).length;
     const meaningHintForAI =
       arabicWordChangedFromInitial && !meaningTouched
+        ? ''
+        : isEcnasRequest && !(meaningTouched && filledManualCount >= 2)
         ? ''
         : initialEntry && !meaningTouched
         ? ''
@@ -432,18 +436,20 @@ export default function EntryFormModal({
         }
       }
 
+      const senseCount = Array.isArray(d.senses) && d.senses.length >= 2 ? d.senses.length : 0;
       const totalCtxCount =
-        Array.isArray(d.senses) && d.senses.length >= 2
-          ? d.senses.reduce((acc, s) => acc + (s.contexts?.length || 0), 0)
+        senseCount >= 2
+          ? d.senses!.reduce((acc, s) => acc + (s.contexts?.length || 0), 0)
           : d.contexts?.length || 0;
       const maziPrefix = normalizedChanged
         ? t('formNormalizedPrefix', { from: typedWord, to: nextCanonical })
         : '';
+      const ecnasPrefix = senseCount >= 2 ? `Ecnâs (${senseCount}) — ` : '';
       if (res.warning) {
-        setAiNotice(`${maziPrefix}${res.warning}`);
+        setAiNotice(`${maziPrefix}${ecnasPrefix}${res.warning}`);
       } else {
         setAiNotice(
-          `${maziPrefix}${
+          `${maziPrefix}${ecnasPrefix}${
             initialEntry
               ? t('formNoticeCorrected', { count: totalCtxCount })
               : t('formNoticeAnalyzed', { count: totalCtxCount })

@@ -1117,6 +1117,46 @@ function tryParseJsonCandidate(raw: string): Record<string, unknown> | null {
   }
 }
 
+function recoverTruncatedSensesJson(raw: string): Record<string, unknown> | null {
+  const start = raw.indexOf('{');
+  if (start === -1) return null;
+  const sensesKeyIdx = raw.indexOf('"senses"', start);
+  if (sensesKeyIdx === -1) return null;
+  const arrStart = raw.indexOf('[', sensesKeyIdx);
+  if (arrStart === -1) return null;
+
+  let inString = false;
+  let escaped = false;
+  let braceDepth = 0;
+  let lastCompleteSenseEnd = -1;
+  for (let i = arrStart + 1; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (ch === '"' && !escaped) inString = false;
+      escaped = ch === '\\' ? !escaped : false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      escaped = false;
+    } else if (ch === '{') {
+      braceDepth++;
+    } else if (ch === '}') {
+      if (braceDepth > 0) {
+        braceDepth--;
+        if (braceDepth === 0) {
+          lastCompleteSenseEnd = i;
+        }
+      }
+    } else if (ch === ']' && braceDepth === 0) {
+      break;
+    }
+  }
+  if (lastCompleteSenseEnd === -1) return null;
+  const candidate = `${raw.slice(start, lastCompleteSenseEnd + 1)}]}`;
+  return tryParseJsonCandidate(candidate);
+}
+
 function extractJsonBlock(text: string): Record<string, unknown> | null {
   const fencedMatches = Array.from(text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi));
   for (let i = fencedMatches.length - 1; i >= 0; i--) {
@@ -1164,6 +1204,8 @@ function extractJsonBlock(text: string): Record<string, unknown> | null {
       }
     }
   }
+  const salvaged = recoverTruncatedSensesJson(trimmed);
+  if (salvaged) return salvaged;
   return null;
 }
 
@@ -1435,9 +1477,19 @@ async function callGeminiEnrich(params: {
         uiLang: 'ar',
       });
 
-  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks; Flash-Lite first!)
+  // Discover live Flash models ONCE per 24h (0ms cached on repeat clicks)
+  // For exhaustive Ecnâs lexicography, prioritize full Flash (stronger classical dictionary recall)
+  // before Flash-Lite, while still falling back automatically if rate-limited!
+  const isEcnasMode = !onlyContexts && explicitPreferredTags.includes('Ecnâs');
   const keyHash = apiKey.trim().slice(-12);
   let modelsToTry = await discoverLiveFlashModels(apiKey, model);
+  if (isEcnasMode && modelsToTry.length > 1) {
+    const fullFlash = modelsToTry.filter((m) => !/lite/i.test(m));
+    const liteFlash = modelsToTry.filter((m) => /lite/i.test(m));
+    if (fullFlash.length > 0) {
+      modelsToTry = [...fullFlash, ...liteFlash];
+    }
+  }
   const providersToTry = getProviderOrderForKey(apiKey);
   const gemmaSafetyNet = discoveredModelsCache.get(keyHash)?.gemma || [];
 
@@ -1449,14 +1501,14 @@ async function callGeminiEnrich(params: {
     const isGemma = modelId.toLowerCase().startsWith('gemma');
     const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
     const generationConfig: Record<string, unknown> = {
-      temperature: onlyContexts ? 0.45 : 0.15,
-      maxOutputTokens: 8192,
+      temperature: onlyContexts ? 0.45 : isEcnasMode ? 0.2 : 0.15,
+      maxOutputTokens: isEcnasMode ? 16384 : 8192,
     };
     if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        generationConfig.thinkingConfig = { thinkingBudget: isEcnasMode ? 1024 : 0 };
       } else if (/^gemini-[3-9]/i.test(modelId)) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        generationConfig.thinkingConfig = { thinkingLevel: isEcnasMode ? 'LOW' : 'MINIMAL' };
       }
     }
     if (!isGemma) {
@@ -1467,7 +1519,7 @@ async function callGeminiEnrich(params: {
       generationConfig,
     };
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 16000);
+    const timer = setTimeout(() => ctrl.abort(), isEcnasMode ? 38000 : 16000);
     try {
       return await fetch(reqInfo.url, {
         method: 'POST',
@@ -1675,7 +1727,7 @@ async function callGeminiEnrich(params: {
       )
     : [];
   const rawFormsOut = String((parsedObj.morphology as any)?.forms || '').trim();
-  if (explicitPreferredTags.length > 0) {
+  if (explicitPreferredTags.length > 0 && !isEcnasMode) {
     const userWantsVerb =
       explicitPreferredTags.includes('Fiil') || explicitPreferredTags.includes('Harf-i Cerli Fiil');
     const userWantsNounLike =
@@ -1692,6 +1744,8 @@ async function callGeminiEnrich(params: {
     } else if (userWantsNounLike) {
       typeTags = typeTags.filter((t) => t !== 'Fiil' && t !== 'Harf-i Cerli Fiil');
     }
+  } else if (isEcnasMode) {
+    if (!typeTags.includes('Ecnâs')) typeTags.unshift('Ecnâs');
   } else {
     // Hard grammatical safeguard: a definite "الـ..." word is NEVER a verb!
     if (classification.isDefiniteNoun) {
@@ -1740,7 +1794,8 @@ async function callGeminiEnrich(params: {
       if (!rs || typeof rs !== 'object') continue;
       const sMeaning = String(rs.meaning || '').trim();
       if (!sMeaning) continue;
-      const sKey = sMeaning.toLowerCase();
+      const sVocalized = String(rs.vocalizedWord || '').trim() || canonicalWord;
+      const sKey = `${sVocalized.toLowerCase()}::${sMeaning.toLowerCase()}`;
       if (seenSenseMeanings.has(sKey)) continue;
       seenSenseMeanings.add(sKey);
 
@@ -1788,7 +1843,7 @@ async function callGeminiEnrich(params: {
 
       parsedSenses.push({
         id: `sense-${sIdx + 1}-${Date.now().toString(36)}`,
-        vocalizedWord: String(rs.vocalizedWord || '').trim() || canonicalWord,
+        vocalizedWord: sVocalized,
         meaning: sMeaning,
         nuance: String(rs.nuance || '').trim(),
         typeTags: sTags.length > 0 ? sTags : typeTags.filter((t) => t !== 'Ecnâs'),
@@ -1808,7 +1863,7 @@ async function callGeminiEnrich(params: {
           : [],
         contexts: sCtxs,
       });
-      if (parsedSenses.length >= 12) break;
+      if (parsedSenses.length >= 20) break;
     }
   }
 
@@ -1834,7 +1889,7 @@ async function callGeminiEnrich(params: {
     if (seenMeaning.has(key)) continue;
     seenMeaning.add(key);
     dedupMeanings.push(cleaned);
-    if (dedupMeanings.length >= 12) break;
+    if (dedupMeanings.length >= 20) break;
   }
   const combinedMeaning = dedupMeanings.join('\n') || primaryMeaningStr;
 
