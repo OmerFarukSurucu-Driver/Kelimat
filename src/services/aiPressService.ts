@@ -947,7 +947,7 @@ async function directMobileGeminiEnrich(params: {
     const isGemma = modelId.toLowerCase().startsWith('gemma');
     const mobileGenConfig: Record<string, unknown> = {
       temperature: params.onlyContexts ? 0.45 : 0.15,
-      maxOutputTokens: 6144,
+      maxOutputTokens: 8192,
     };
     if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
@@ -1299,7 +1299,7 @@ async function directMobileGeminiEnrich(params: {
         ),
         contexts: sCtxs.map((c) => ({ ...c, id: generateId() })),
       });
-      if (parsedSenses.length >= 5) break;
+      if (parsedSenses.length >= 12) break;
     }
   }
 
@@ -1324,7 +1324,7 @@ async function directMobileGeminiEnrich(params: {
         ? [primaryMeaningStr]
         : []
     )
-  ).slice(0, 6);
+  ).slice(0, 12);
   const combinedMeaning = formatMeaningsForStorage(parsedMeanings) || primaryMeaningStr;
 
   const topContexts =

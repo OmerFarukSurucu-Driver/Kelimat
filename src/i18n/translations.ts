@@ -316,6 +316,11 @@ export const TRANSLATIONS = {
     reviewBucketNewTitle: 'Yeni kartlar',
     reviewBucketLearningTitle: 'Öğrenme / Yeniden öğrenme adımları',
     reviewBucketReviewTitle: 'Tekrar kartları',
+    reviewToggleAudio: 'Ses',
+    reviewToggleImage: 'Görsel',
+    reviewToggleContexts: 'Bağlam ({count})',
+    detailPrevSense: 'Önceki',
+    detailNextSense: 'Sonraki',
 
     // Entry Form Modal
     formTitleEdit: 'KAYDI DÜZENLE',
@@ -792,6 +797,11 @@ export const TRANSLATIONS = {
     reviewBucketNewTitle: 'New cards',
     reviewBucketLearningTitle: 'Learning / Relearning steps',
     reviewBucketReviewTitle: 'Review cards',
+    reviewToggleAudio: 'Audio',
+    reviewToggleImage: 'Image',
+    reviewToggleContexts: 'Contexts ({count})',
+    detailPrevSense: 'Prev',
+    detailNextSense: 'Next',
 
     // Entry Form Modal
     formTitleEdit: 'EDIT ENTRY',
@@ -1261,6 +1271,11 @@ export const TRANSLATIONS = {
     reviewBucketNewTitle: 'بطاقات جديدة',
     reviewBucketLearningTitle: 'خطوات التعلّم وإعادة التعلّم',
     reviewBucketReviewTitle: 'بطاقات المراجعة',
+    reviewToggleAudio: 'الصوت',
+    reviewToggleImage: 'الصورة',
+    reviewToggleContexts: 'الشواهد ({count})',
+    detailPrevSense: 'السابق',
+    detailNextSense: 'التالي',
 
     // Entry Form Modal
     formTitleEdit: 'تعديل المدخل',

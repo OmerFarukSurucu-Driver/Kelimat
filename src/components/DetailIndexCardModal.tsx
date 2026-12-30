@@ -64,10 +64,24 @@ export default function DetailIndexCardModal({
   const safeSenseIdx = Math.min(activeSenseIdx, Math.max(0, senses.length - 1));
   const activeSense: WordSense = senses[safeSenseIdx] || senses[0];
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pillStripRef = useRef<HTMLDivElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveSenseIdx(0);
   }, [entry.id]);
+
+  // Keep active sense pill centered and reset scroll to top when switching cards
+  useEffect(() => {
+    if (senses.length < 2) return;
+    const btn = pillStripRef.current?.querySelector<HTMLButtonElement>(`[data-sense-idx="${safeSenseIdx}"]`);
+    if (btn) {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+  }, [safeSenseIdx, senses.length]);
 
   // Keyboard arrow navigation between Ecnâs sense cards
   useEffect(() => {
@@ -87,6 +101,9 @@ export default function DetailIndexCardModal({
 
   const handleSwipeStart = (e: React.TouchEvent) => {
     if (senses.length < 2 || e.touches.length !== 1) return;
+    // Ignore horizontal touches originating inside the scrollable pill strip itself
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-sense-strip="true"]')) return;
     touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
 
@@ -95,7 +112,7 @@ export default function DetailIndexCardModal({
     const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
     const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
     touchStartRef.current = null;
-    if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+    if (Math.abs(dx) < 30 || Math.abs(dx) <= Math.abs(dy)) return;
     const swipedForward = isRTL ? dx > 0 : dx < 0;
     if (swipedForward) {
       setActiveSenseIdx((i) => Math.min(senses.length - 1, i + 1));
@@ -346,6 +363,8 @@ export default function DetailIndexCardModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={handleSwipeStart}
+        onTouchEnd={handleSwipeEnd}
         className="bg-[var(--bg-elevated)] border-t md:border [@media(max-height:520px)]:border-x-0 border-[var(--border-strong)] w-full md:max-w-3xl max-h-[92dvh] md:max-h-[90dvh] [@media(max-height:520px)]:max-h-[100dvh] flex flex-col overflow-hidden"
       >
         {/* Top Swiss Structural Bar */}
@@ -427,38 +446,44 @@ export default function DetailIndexCardModal({
         {/* MULTI-SENSE (ECNÂS) SWIPABLE CARD SWITCHER */}
         {isMultiSense && (
           <div className="border-b border-[var(--border-strong)] bg-[var(--bg-surface)] shrink-0 px-safe">
-            <div className="px-3 sm:px-6 py-2 flex items-center gap-2">
+            <div className="px-2.5 sm:px-6 py-2 flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 disabled={safeSenseIdx === 0}
                 onClick={() => setActiveSenseIdx((i) => Math.max(0, i - 1))}
-                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
-                aria-label="Previous sense"
+                className="h-9 w-9 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                aria-label={t('detailPrevSense')}
+                title={t('detailPrevSense')}
               >
                 <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
               </button>
 
-              <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0">
+              <div
+                ref={pillStripRef}
+                data-sense-strip="true"
+                className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 touch-pan-x"
+              >
                 {senses.map((s, idx) => {
                   const active = idx === safeSenseIdx;
-                  const shortText = s.meaning.slice(0, 22);
+                  const shortText = s.meaning.slice(0, 20);
                   return (
                     <button
                       key={s.id}
                       type="button"
+                      data-sense-idx={idx}
                       onClick={() => setActiveSenseIdx(idx)}
-                      className={`h-8 px-2.5 text-xs font-medium border shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                      className={`h-9 px-2.5 text-xs font-medium border shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                         active
                           ? 'border-[var(--accent)] bg-[var(--accent)] text-white font-semibold'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                       }`}
                     >
-                      <span className="font-mono-swiss text-[10px] opacity-85">
+                      <span className="font-mono-swiss text-[10px] opacity-90 font-bold">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
                       <span
                         dir="auto"
-                        className={`max-w-[120px] truncate ${
+                        className={`max-w-[96px] sm:max-w-[130px] truncate ${
                           isPredominantlyArabic(shortText) ? 'font-arabic-ui text-xs' : 'text-[11px]'
                         }`}
                       >
@@ -469,16 +494,17 @@ export default function DetailIndexCardModal({
                 })}
               </div>
 
-              <span className="hidden sm:inline font-mono-swiss text-[10px] text-[var(--text-muted)] shrink-0">
-                {safeSenseIdx + 1}/{senses.length} · {t('formSenseSwipeHint')}
+              <span className="font-mono-swiss text-[10px] font-semibold text-[var(--text-secondary)] px-1 shrink-0">
+                {safeSenseIdx + 1}/{senses.length}
               </span>
 
               <button
                 type="button"
                 disabled={safeSenseIdx >= senses.length - 1}
                 onClick={() => setActiveSenseIdx((i) => Math.min(senses.length - 1, i + 1))}
-                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
-                aria-label="Next sense"
+                className="h-9 w-9 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                aria-label={t('detailNextSense')}
+                title={t('detailNextSense')}
               >
                 <ChevronRight className="w-4 h-4 rtl:rotate-180" />
               </button>
@@ -488,9 +514,8 @@ export default function DetailIndexCardModal({
 
         {/* SCROLLABLE BODY (supports horizontal swipe between Ecnâs sense cards!) */}
         <div
-          onTouchStart={handleSwipeStart}
-          onTouchEnd={handleSwipeEnd}
-          className="overflow-y-auto overscroll-contain pb-safe px-safe flex-1 divide-y divide-[var(--border-strong)]"
+          ref={bodyScrollRef}
+          className="overflow-y-auto overscroll-contain touch-pan-y pb-safe px-safe flex-1 divide-y divide-[var(--border-strong)]"
         >
           {/* CELL 1: MONUMENTAL LEXICON HEADER PLATE */}
           <div className="px-4 sm:px-7 py-4 sm:py-5 [@media(max-height:520px)]:py-3 bg-[var(--bg-elevated)] flex flex-col gap-3">
@@ -973,6 +998,35 @@ export default function DetailIndexCardModal({
             )}
           </div>
         </div>
+
+        {/* MOBILE THUMB-LEVEL BOTTOM SENSE PAGER (effortless 1-hand switching on phones) */}
+        {isMultiSense && (
+          <div className="sm:hidden border-t border-[var(--border-strong)] bg-[var(--bg-elevated)] shrink-0 pb-safe px-safe">
+            <div className="px-3 py-2 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={safeSenseIdx === 0}
+                onClick={() => setActiveSenseIdx((i) => Math.max(0, i - 1))}
+                className="h-10 px-3 border border-[var(--border-subtle)] bg-[var(--bg-app)] active:bg-[var(--bg-surface)] disabled:opacity-35 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+                {t('detailPrevSense')}
+              </button>
+              <div className="font-mono-swiss text-[11px] font-semibold text-[var(--accent-text)]">
+                {String(safeSenseIdx + 1).padStart(2, '0')} / {String(senses.length).padStart(2, '0')}
+              </div>
+              <button
+                type="button"
+                disabled={safeSenseIdx >= senses.length - 1}
+                onClick={() => setActiveSenseIdx((i) => Math.min(senses.length - 1, i + 1))}
+                className="h-10 px-3 border border-[var(--border-strong)] bg-[var(--bg-ink)] text-[var(--text-on-ink)] disabled:opacity-35 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                {t('detailNextSense')}
+                <ChevronRight className="w-4 h-4 rtl:rotate-180" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {readerCtx && (

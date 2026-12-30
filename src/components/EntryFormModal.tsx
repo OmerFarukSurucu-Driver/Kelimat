@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Image as ImageIcon,
   Info,
@@ -809,55 +811,84 @@ export default function EntryFormModal({
             </div>
 
             {senseDrafts.length >= 2 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[var(--border-subtle)]">
-                {senseDrafts.map((draft, idx) => {
-                  const isActive = idx === safeSenseIdx;
-                  const preview = draft.meaning.trim().slice(0, 18);
-                  return (
-                    <div
-                      key={draft.id}
-                      className={`inline-flex items-center shrink-0 border transition-colors ${
-                        isActive
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSenseIdx(idx);
-                          setShowAddCtx(false);
-                        }}
-                        className="px-2.5 h-8 text-xs font-medium inline-flex items-center gap-1.5"
-                      >
-                        <span className="font-mono-swiss text-[10px] font-bold opacity-85">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span
-                          dir="auto"
-                          className={`max-w-[110px] truncate ${
-                            isPredominantlyArabic(preview) ? 'font-arabic-ui text-xs' : 'text-[11px]'
-                          }`}
-                        >
-                          {preview || t('formSenseCardTab', { num: idx + 1 })}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSenseCard(idx)}
-                        className={`h-8 w-6 flex items-center justify-center border-s transition-colors ${
+              <div className="flex items-center gap-1.5 pb-1.5 border-b border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  disabled={safeSenseIdx === 0}
+                  onClick={() => {
+                    setActiveSenseIdx((i) => Math.max(0, i - 1));
+                    setShowAddCtx(false);
+                  }}
+                  className="h-9 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0"
+                  aria-label={t('detailPrevSense')}
+                >
+                  <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+                </button>
+                <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 touch-pan-x">
+                  {senseDrafts.map((draft, idx) => {
+                    const isActive = idx === safeSenseIdx;
+                    const preview = draft.meaning.trim().slice(0, 18);
+                    return (
+                      <div
+                        key={draft.id}
+                        className={`inline-flex items-center shrink-0 border transition-colors ${
                           isActive
-                            ? 'border-white/25 hover:bg-white/15 text-white'
-                            : 'border-[var(--border-subtle)] hover:text-[var(--signal-red)] text-[var(--text-muted)]'
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                         }`}
-                        title={t('formRemoveRowTitle')}
-                        aria-label={t('formRemoveRowTitle')}
                       >
-                        <X className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSenseIdx(idx);
+                            setShowAddCtx(false);
+                          }}
+                          className="px-2.5 h-9 text-xs font-medium inline-flex items-center gap-1.5"
+                        >
+                          <span className="font-mono-swiss text-[10px] font-bold opacity-85">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span
+                            dir="auto"
+                            className={`max-w-[100px] truncate ${
+                              isPredominantlyArabic(preview) ? 'font-arabic-ui text-xs' : 'text-[11px]'
+                            }`}
+                          >
+                            {preview || t('formSenseCardTab', { num: idx + 1 })}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSenseCard(idx)}
+                          className={`h-9 w-6 flex items-center justify-center border-s transition-colors ${
+                            isActive
+                              ? 'border-white/25 hover:bg-white/15 text-white'
+                              : 'border-[var(--border-subtle)] hover:text-[var(--signal-red)] text-[var(--text-muted)]'
+                          }`}
+                          title={t('formRemoveRowTitle')}
+                          aria-label={t('formRemoveRowTitle')}
+                        >
+                          <X className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <span className="font-mono-swiss text-[10px] font-semibold text-[var(--text-secondary)] shrink-0">
+                  {safeSenseIdx + 1}/{senseDrafts.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeSenseIdx >= senseDrafts.length - 1}
+                  onClick={() => {
+                    setActiveSenseIdx((i) => Math.min(senseDrafts.length - 1, i + 1));
+                    setShowAddCtx(false);
+                  }}
+                  className="h-9 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0"
+                  aria-label={t('detailNextSense')}
+                >
+                  <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                </button>
               </div>
             )}
 

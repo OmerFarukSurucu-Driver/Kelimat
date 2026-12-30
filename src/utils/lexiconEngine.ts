@@ -624,7 +624,7 @@ export function buildUnifiedLexiconPrompt(params: {
     const specificRules: string[] = [];
     if (wantsFullEcnas) {
       specificRules.push(
-        `- Kullanıcı özellikle [Ecnâs] etiketini seçti: Bu kelimeyi eşsesli / çok anlamlı (أجناس / مشترك لفظي) olarak BÜTÜN önemli müstakil manalarıyla tahlil et! "senses" dizisinde 2 ile 5 arasında ayrı kart üret (farklı harekeli okuyuşlar varsa her kartın kendi "vocalizedWord" alanına o okuyuşu yaz; örn. بَرّ / بِرّ / بُرّ veya عَيْنٌ için göz / pınar / casus / ileri gelen / bizzat). HER BİR kart kendi müstakil Arapça Fusha tanımına ("meaning"), nüansına ("nuance"), sözcük türüne ("typeTags"), kök ve çekim/çoğul bilgisine ("morphology"), harf-i cerlerine ("prepositionUsages"), eş ve zıt anlamlılarına ("synonyms", "antonyms") ve O MANAYI DOĞRUDAN ÖRNEKLEYEN 1–2 harekeli Fusha bağlam cümlesine ("contexts") sahip olmalıdır!`
+        `- Kullanıcı özellikle [Ecnâs] etiketini seçti: Bu kelimenin klasik ve modern Arapçadaki **BÜTÜN** yerleşik eşsesli ve çok anlamlı karşılıklarını (hem aynı harekeyle birden fazla anlam taşıyan **المشترك اللفظي** hem de aynı ünsüzlerle farklı harekeli okunan **الأجناس والمثلثات اللغوية** — örn. بَرّ / بِرّ / بُرّ، جَدّ / جِدّ، شَعْر / شِعْر، قِسْط / قَسْط veya عَيْنٌ için göz, pınar/kaynak, casus, bizzat/öz, ileri gelen/seçkin, güneş, altın/para, harf gibi) EKSİKSİZ biçimde "senses" dizisinde ayrı ayrı kartlar hâlinde listele (en fazla 12 karta kadar; kelimenin 6-10 yerleşik anlamı varsa 3-4'te kesme, HEPSİNİ ver!). HER BİR kart kendi doğru harekeli başlığına ("vocalizedWord"), Arapça Fusha tanımına ("meaning"), kısa nüansına ("nuance"), sözcük türüne ("typeTags"), kök ve çekim/çoğul bilgisine ("morphology"), varsa harf-i cerlerine ("prepositionUsages"), 2-3 eş anlamlısına ("synonyms"), varsa zıt anlamlısına ("antonyms") ve O MANAYI DOĞRUDAN ÖRNEKLEYEN harekeli Fusha bağlam cümlesine ("contexts") sahip olmalıdır!`
       );
     }
     if (phraseTags.length > 0) {
@@ -657,10 +657,10 @@ export function buildUnifiedLexiconPrompt(params: {
   }
 
   const ecnasDirective = wantsFullEcnas
-    ? `\n5. ECNÂS / ÇOKLU KART KURALI ("senses" — ZORUNLU TAM TAHLİL):
-   - "Ecnâs" etiketi seçildiği için "senses" dizisini MUTLAKA kelimenin 2–5 farklı yaygın manasıyla doldur (en yaygın 1. manayı ayrıca üst düzey alanlara da yaz).
-   - HER bir sense nesnesi eksiksiz olsun: { "vocalizedWord", "meaning", "nuance", "typeTags", "morphology": { "root", "forms", "preposition" }, "prepositionUsages", "synonyms", "antonyms", "contexts": [1-2 cümle] }.
-   - Her sense nesnesindeki "contexts" cümleleri YALNIZCA O SENSE'İN MANASINI net biçimde gösteren harekeli Fusha cümleler olmalıdır.`
+    ? `\n5. ECNÂS / BÜTÜN EŞSESLİLER KURALI ("senses" — EKSİKSİZ TAM LİSTE, 2–12 KART):
+   - "Ecnâs" etiketi seçildiği için kelimenin sözlüklerde yerleşik **TÜM** eşsesli okuyuşlarını (farklı harekeli müstakil kelimeler dahil: المثلثات والأجناس) ve tüm ayrı manalarını (المشترك اللفظي) eksiksiz olarak "senses" dizisinde ayrı kartlar hâlinde ver (en yaygın 1. manayı üst düzey alanlara da yaz; en fazla 12 kart).
+   - HER bir sense nesnesi eksiksiz olsun: { "vocalizedWord", "meaning", "nuance", "typeTags", "morphology": { "root", "forms", "preposition" }, "prepositionUsages", "synonyms", "antonyms", "contexts": [...] }.
+   - 2–4 kart varsa her kartta 1–2 kısa harekeli Fusha cümle, 5+ kart varsa JSON'un eksiksiz bitmesi için her kartta 1 adet çok net ve kısa (10–20 kelime) harekeli Fusha örnek cümle yaz; cümle YALNIZCA o kartın manasını göstermelidir.`
     : hasMultipleUserMeanings
     ? `\n5. KULLANICININ GİRDİĞİ ÇOKLU MANALAR ("senses" — HER MANA İÇİN AYRI TAM KART):
    - Kullanıcı bu kelime için şu ${requestedUserMeanings.length} ayrı manayı belirtti:

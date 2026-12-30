@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Bell, BellOff, Clock, Eye, RotateCcw } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Bell,
+  BellOff,
+  Clock,
+  Eye,
+  Image as ImageIcon,
+  Newspaper,
+  RotateCcw,
+  Volume2,
+} from 'lucide-react';
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
 import { highlightArabicSentence, maskArabicSentence, parseMeanings } from '../utils/arabic';
@@ -139,6 +149,9 @@ export default function SpacedReviewView({
   const [sessionIsCustomCram, setSessionIsCustomCram] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [showClozeHint, setShowClozeHint] = useState(false);
+  const [showAnsAudio, setShowAnsAudio] = useState(false);
+  const [showAnsImage, setShowAnsImage] = useState(false);
+  const [showAnsContexts, setShowAnsContexts] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
   const [undoStack, setUndoStack] = useState<UndoRecord[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -210,6 +223,13 @@ export default function SpacedReviewView({
 
   const currentCard = activePick?.card ?? null;
   const isLearnAhead = activePick?.isLearnAhead ?? false;
+
+  // Always collapse answer media/context drawers when moving to a new card or flipping back
+  useEffect(() => {
+    setShowAnsAudio(false);
+    setShowAnsImage(false);
+    setShowAnsContexts(false);
+  }, [currentCard?.id, flipped]);
 
   // 3-bucket live remaining counters (New / Learning / Review)
   const sessionBucketCounts = useMemo(() => {
@@ -556,7 +576,23 @@ export default function SpacedReviewView({
   const cardSrs = normalizeSRS(currentCard.srs);
   const currentBucket = getCardBucket(currentCard);
   const intervals = getPreviewIntervals(cardSrs, nowTick, lang);
-  const firstCtx = (currentCard.contexts || [])[0];
+  const hasAudio = Boolean(currentCard.audioBlob || currentCard.audioUrl);
+  const hasImage = Boolean(currentCard.imageBlob || currentCard.imageUrl);
+  const answerContexts = (() => {
+    const seen = new Set<string>();
+    const combined = [
+      ...(currentCard.contexts || []),
+      ...(currentCard.senses || []).flatMap((s) => s.contexts || []),
+    ];
+    return combined.filter((ctx) => {
+      const key = (ctx.sentence || '').trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  })();
+  const firstCtx = answerContexts[0];
+  const hasAnyAttachment = hasAudio || hasImage || answerContexts.length > 0;
   const learnAheadMins = isLearnAhead
     ? Math.max(1, Math.ceil((cardSrs.nextReview - nowTick) / 60_000))
     : 0;
@@ -685,7 +721,7 @@ export default function SpacedReviewView({
             })()
           )}
 
-          {direction === 'ar-tr' && (currentCard.audioBlob || currentCard.audioUrl) && (
+          {!flipped && direction === 'ar-tr' && hasAudio && (
             <div className="mt-3">
               <AudioPlayer blob={currentCard.audioBlob} src={currentCard.audioUrl} />
             </div>
@@ -828,18 +864,6 @@ export default function SpacedReviewView({
                 </div>
               </div>
 
-              {(currentCard.imageBlob || currentCard.imageUrl) && (
-                <div className="flex justify-center pt-2">
-                  <BlobImage
-                    blob={currentCard.imageBlob}
-                    src={currentCard.imageUrl}
-                    alt={currentCard.meaning}
-                    onClick={() => onOpenLightbox((currentCard.imageBlob || currentCard.imageUrl)!)}
-                    className="h-36 max-w-xs object-cover border border-[var(--border-strong)] cursor-zoom-in"
-                  />
-                </div>
-              )}
-
               {currentCard.prepositionUsages && currentCard.prepositionUsages.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
@@ -868,46 +892,126 @@ export default function SpacedReviewView({
                 </div>
               )}
 
-              {currentCard.contexts && currentCard.contexts.length > 0 && (
-                <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
-                  {currentCard.contexts.slice(0, 2).map((ctx) => {
-                    const segs = highlightArabicSentence(
-                      ctx.sentence,
-                      currentCard.word,
-                      currentCard.morphology?.forms || ''
-                    );
-                    return (
-                      <div
-                        key={ctx.id}
-                        className="bg-[var(--bg-elevated)] p-3 border border-[var(--border-subtle)]"
+              {hasAnyAttachment && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {hasAudio && (
+                      <button
+                        type="button"
+                        aria-expanded={showAnsAudio}
+                        onClick={() => setShowAnsAudio((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
+                          showAnsAudio
+                            ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
                       >
-                        <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1">
-                          {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}{' '}
-                          {ctx.category ? `• ${ctx.category}` : ''}
-                        </div>
-                        {isPredominantlyArabic(ctx.sentence) ? (
-                          <p dir="rtl" className="font-arabic text-lg text-[var(--text-primary)]">
-                            {segs.map((s, i) =>
-                              s.match ? (
-                                <mark
-                                  key={i}
-                                  className="bg-[var(--accent)]/15 border-b border-[var(--accent)] px-0.5"
-                                >
-                                  {s.text}
-                                </mark>
-                              ) : (
-                                <span key={i}>{s.text}</span>
-                              )
+                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('reviewToggleAudio')}
+                      </button>
+                    )}
+                    {hasImage && (
+                      <button
+                        type="button"
+                        aria-expanded={showAnsImage}
+                        onClick={() => setShowAnsImage((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
+                          showAnsImage
+                            ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('reviewToggleImage')}
+                      </button>
+                    )}
+                    {answerContexts.length > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showAnsContexts}
+                        onClick={() => setShowAnsContexts((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
+                          showAnsContexts
+                            ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('reviewToggleContexts', { count: answerContexts.length })}
+                      </button>
+                    )}
+                  </div>
+
+                  {showAnsAudio && hasAudio && (
+                    <div className="flex justify-center pt-1">
+                      <AudioPlayer blob={currentCard.audioBlob} src={currentCard.audioUrl} />
+                    </div>
+                  )}
+
+                  {showAnsImage && hasImage && (
+                    <div className="flex justify-center pt-1">
+                      <BlobImage
+                        blob={currentCard.imageBlob}
+                        src={currentCard.imageUrl}
+                        alt={currentCard.meaning}
+                        onClick={() => onOpenLightbox((currentCard.imageBlob || currentCard.imageUrl)!)}
+                        className="h-40 max-w-xs object-cover border border-[var(--border-strong)] cursor-zoom-in"
+                      />
+                    </div>
+                  )}
+
+                  {showAnsContexts && answerContexts.length > 0 && (
+                    <div className="space-y-2.5 pt-1">
+                      {answerContexts.map((ctx) => {
+                        const segs = highlightArabicSentence(
+                          ctx.sentence,
+                          currentCard.word,
+                          currentCard.morphology?.forms || ''
+                        );
+                        return (
+                          <div
+                            key={ctx.id}
+                            className="bg-[var(--bg-elevated)] p-3 border border-[var(--border-subtle)]"
+                          >
+                            <div className="font-mono-swiss text-[10px] text-[var(--text-secondary)] mb-1">
+                              {ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim()}{' '}
+                              {ctx.category ? `• ${ctx.category}` : ''}
+                            </div>
+                            {isPredominantlyArabic(ctx.sentence) ? (
+                              <p dir="rtl" className="font-arabic text-lg text-[var(--text-primary)]">
+                                {segs.map((s, i) =>
+                                  s.match ? (
+                                    <mark
+                                      key={i}
+                                      className="bg-[var(--accent)]/15 border-b border-[var(--accent)] px-0.5"
+                                    >
+                                      {s.text}
+                                    </mark>
+                                  ) : (
+                                    <span key={i}>{s.text}</span>
+                                  )
+                                )}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-[var(--text-primary)] leading-relaxed">
+                                {ctx.sentence}
+                              </p>
                             )}
-                          </p>
-                        ) : (
-                          <p className="text-xs text-[var(--text-primary)] leading-relaxed">
-                            {ctx.sentence}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
+                            {ctx.note && (
+                              <p
+                                dir="auto"
+                                className={`mt-1.5 text-[var(--text-secondary)] border-t border-[var(--border-subtle)] pt-1.5 ${
+                                  isPredominantlyArabic(ctx.note) ? 'font-arabic-ui text-xs' : 'text-[11px]'
+                                }`}
+                              >
+                                {ctx.note}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

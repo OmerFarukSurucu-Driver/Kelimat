@@ -1450,7 +1450,7 @@ async function callGeminiEnrich(params: {
     const reqInfo = buildGeminiRequestForProvider(apiKey, modelId, provider);
     const generationConfig: Record<string, unknown> = {
       temperature: onlyContexts ? 0.45 : 0.15,
-      maxOutputTokens: 6144,
+      maxOutputTokens: 8192,
     };
     if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
@@ -1808,7 +1808,7 @@ async function callGeminiEnrich(params: {
           : [],
         contexts: sCtxs,
       });
-      if (parsedSenses.length >= 5) break;
+      if (parsedSenses.length >= 12) break;
     }
   }
 
@@ -1834,7 +1834,7 @@ async function callGeminiEnrich(params: {
     if (seenMeaning.has(key)) continue;
     seenMeaning.add(key);
     dedupMeanings.push(cleaned);
-    if (dedupMeanings.length >= 6) break;
+    if (dedupMeanings.length >= 12) break;
   }
   const combinedMeaning = dedupMeanings.join('\n') || primaryMeaningStr;
 
