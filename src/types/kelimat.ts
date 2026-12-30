@@ -38,6 +38,20 @@ export interface PressContext {
   note?: string;
 }
 
+export interface WordSense {
+  id: string;
+  /** Optional sense-specific vocalized headword (e.g. بَرّ vs بِرّ vs بُرّ) */
+  vocalizedWord?: string;
+  meaning: string;
+  nuance?: string;
+  typeTags?: string[];
+  morphology?: Morphology;
+  prepositionUsages?: PrepositionUsage[];
+  synonyms?: string[];
+  antonyms?: string[];
+  contexts?: PressContext[];
+}
+
 export interface YouTubeClip {
   id: string;
   videoId: string;
@@ -77,6 +91,8 @@ export interface WordEntry {
   imageCredit?: string;
   youtubeClips?: YouTubeClip[];
   contexts: PressContext[];
+  /** Multi-sense cards for homonyms / polysemous words (Ecnâs) */
+  senses?: WordSense[];
   srs: SRSState;
 }
 

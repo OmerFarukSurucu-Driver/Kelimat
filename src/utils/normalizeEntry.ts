@@ -1,6 +1,6 @@
 import { TYPE_TAGS } from '../constants/kelimat';
-import type { PrepositionUsage, PressContext, WordEntry } from '../types/kelimat';
-import { generateId, getTodayDateKey, stripHarakat } from './arabic';
+import type { PrepositionUsage, PressContext, WordEntry, WordSense } from '../types/kelimat';
+import { generateId, getTodayDateKey, parseMeanings, stripHarakat } from './arabic';
 import { normalizeSRS } from './srs';
 
 const ALLOWED_TYPE_TAGS = new Set<string>(TYPE_TAGS);
@@ -27,6 +27,13 @@ const TYPE_TAG_NORMALIZE_MAP: Record<string, string> = {
   'edat/terkip': 'Kalıp',
   'dua/nezaket': 'Dua / Nezaket',
   'dua / nezaket': 'Dua / Nezaket',
+  'ecnâs': 'Ecnâs',
+  ecnas: 'Ecnâs',
+  eşsesli: 'Ecnâs',
+  essesli: 'Ecnâs',
+  homonyms: 'Ecnâs',
+  'أجناس': 'Ecnâs',
+  'مشترك لفظي': 'Ecnâs',
 };
 
 export function normalizeTypeTags(tags: unknown[]): string[] {
@@ -99,6 +106,107 @@ export function sanitizeEntryContexts(contexts: unknown): PressContext[] {
       url: typeof c.url === 'string' ? c.url.trim() : '',
       note: typeof c.note === 'string' ? c.note.trim() : '',
     }));
+}
+
+export function sanitizeWordSenses(rawSenses: unknown): WordSense[] | undefined {
+  if (!Array.isArray(rawSenses) || rawSenses.length === 0) return undefined;
+  const out: WordSense[] = [];
+  for (let i = 0; i < rawSenses.length; i++) {
+    const s = rawSenses[i] as Record<string, any> | null;
+    if (!s || typeof s !== 'object') continue;
+    const meaning = typeof s.meaning === 'string' ? s.meaning.trim() : '';
+    if (!meaning) continue;
+    const rawMorph = s.morphology && typeof s.morphology === 'object' ? (s.morphology as Record<string, unknown>) : {};
+    const prepUsages: PrepositionUsage[] = Array.isArray(s.prepositionUsages)
+      ? s.prepositionUsages
+          .filter((u: any) => u && typeof u.preposition === 'string' && u.preposition.trim())
+          .map((u: any) => ({
+            preposition: String(u.preposition).trim(),
+            meaning: String(u.meaning || '').trim(),
+          }))
+      : [];
+    out.push({
+      id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `sense-${i + 1}`,
+      vocalizedWord: typeof s.vocalizedWord === 'string' && s.vocalizedWord.trim() ? s.vocalizedWord.trim() : undefined,
+      meaning,
+      nuance: typeof s.nuance === 'string' ? s.nuance.trim() : '',
+      typeTags: Array.isArray(s.typeTags) ? normalizeTypeTags(s.typeTags) : undefined,
+      morphology: {
+        root: typeof rawMorph.root === 'string' ? rawMorph.root.trim() : '',
+        forms: typeof rawMorph.forms === 'string' ? rawMorph.forms.trim() : '',
+        preposition: typeof rawMorph.preposition === 'string' ? rawMorph.preposition.trim() : '',
+      },
+      prepositionUsages: prepUsages,
+      synonyms: Array.isArray(s.synonyms)
+        ? s.synonyms.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+        : [],
+      antonyms: Array.isArray(s.antonyms)
+        ? s.antonyms.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+        : [],
+      contexts: sanitizeEntryContexts(s.contexts),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * Resolves the active list of WordSense cards for any WordEntry.
+ * - If entry.senses has 2+ rich senses, returns them directly.
+ * - If entry.meaning has multiple newline-separated meanings without entry.senses, hydrates them cleanly.
+ * - Otherwise returns a 1-element sense array mirroring the entry's top-level fields.
+ */
+export function getEntrySenses(entry: WordEntry): WordSense[] {
+  if (Array.isArray(entry.senses) && entry.senses.length > 0) {
+    return entry.senses;
+  }
+  const meanings = parseMeanings(entry.meaning);
+  if (meanings.length >= 2) {
+    return meanings.map((m, idx) =>
+      idx === 0
+        ? {
+            id: `${entry.id}-sense-1`,
+            vocalizedWord: entry.word,
+            meaning: m,
+            nuance: entry.nuance || '',
+            typeTags: entry.typeTags || [],
+            morphology: entry.morphology || { root: '', forms: '', preposition: '' },
+            prepositionUsages: entry.prepositionUsages || [],
+            synonyms: entry.synonyms || [],
+            antonyms: entry.antonyms || [],
+            contexts: entry.contexts || [],
+          }
+        : {
+            id: `${entry.id}-sense-${idx + 1}`,
+            vocalizedWord: entry.word,
+            meaning: m,
+            nuance: '',
+            typeTags: entry.typeTags || [],
+            morphology: {
+              root: entry.morphology?.root || '',
+              forms: '',
+              preposition: '',
+            },
+            prepositionUsages: [],
+            synonyms: [],
+            antonyms: [],
+            contexts: [],
+          }
+    );
+  }
+  return [
+    {
+      id: `${entry.id}-sense-1`,
+      vocalizedWord: entry.word,
+      meaning: meanings[0] || entry.meaning || '',
+      nuance: entry.nuance || '',
+      typeTags: entry.typeTags || [],
+      morphology: entry.morphology || { root: '', forms: '', preposition: '' },
+      prepositionUsages: entry.prepositionUsages || [],
+      synonyms: entry.synonyms || [],
+      antonyms: entry.antonyms || [],
+      contexts: entry.contexts || [],
+    },
+  ];
 }
 
 /**
@@ -199,6 +307,7 @@ export function normalizeImportedEntry(raw: Record<string, any>, index = 0): Wor
         : undefined,
     youtubeClips: Array.isArray(raw.youtubeClips) ? raw.youtubeClips : [],
     contexts,
+    senses: sanitizeWordSenses(raw.senses),
     srs,
   };
 }

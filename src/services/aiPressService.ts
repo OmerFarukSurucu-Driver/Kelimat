@@ -2,11 +2,13 @@ import { Capacitor } from '@capacitor/core';
 import { DOMAIN_TAGS, TYPE_TAGS } from '../constants/kelimat';
 import {
   formatMeaningsForStorage,
+  generateId,
   getTodayDateKey,
   isRealArticleUrl,
   parseMeanings,
   stripHarakat,
 } from '../utils/arabic';
+import type { WordSense } from '../types/kelimat';
 import {
   buildFreshContextsPrompt,
   buildStrictPressQueries,
@@ -47,6 +49,7 @@ export interface AIEnrichData {
   synonyms?: string[];
   antonyms?: string[];
   contexts: EnrichedPressContext[];
+  senses?: WordSense[];
 }
 
 export interface AIQuotaInfo {
@@ -944,7 +947,7 @@ async function directMobileGeminiEnrich(params: {
     const isGemma = modelId.toLowerCase().startsWith('gemma');
     const mobileGenConfig: Record<string, unknown> = {
       temperature: params.onlyContexts ? 0.45 : 0.15,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 6144,
     };
     if (!disableThinkingConfig && !isGemma) {
       if (/^gemini-2\.5-flash(?!-lite)/i.test(modelId)) {
@@ -1220,11 +1223,98 @@ async function directMobileGeminiEnrich(params: {
     : String((parsed.morphology as any)?.preposition || '').trim() ||
       finalPrepUsages.map((u) => u.preposition).join(' / ');
 
-  const rawMeaningsArray: string[] = Array.isArray(parsed.meanings)
-    ? parsed.meanings
-        .filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0)
-        .map((m: string) => m.trim())
-    : [];
+  // Parse rich multi-sense Ecnâs cards if returned by Gemini
+  const parsedSenses: WordSense[] = [];
+  if (Array.isArray(parsed.senses)) {
+    const seenSenseMeanings = new Set<string>();
+    for (let sIdx = 0; sIdx < parsed.senses.length; sIdx++) {
+      const rs = parsed.senses[sIdx] as Record<string, any> | null;
+      if (!rs || typeof rs !== 'object') continue;
+      const sMeaning = String(rs.meaning || '').trim();
+      if (!sMeaning) continue;
+      const sKey = sMeaning.toLowerCase();
+      if (seenSenseMeanings.has(sKey)) continue;
+      seenSenseMeanings.add(sKey);
+
+      const sTags = Array.from(
+        new Set(
+          (Array.isArray(rs.typeTags) ? rs.typeTags : []).filter(
+            (t: unknown): t is string => typeof t === 'string' && validTypeSet.has(t) && t !== 'Ecnâs'
+          )
+        )
+      );
+      const sMorph = rs.morphology && typeof rs.morphology === 'object' ? (rs.morphology as Record<string, unknown>) : {};
+      const sPreps: PrepositionUsage[] = (Array.isArray(rs.prepositionUsages) ? rs.prepositionUsages : [])
+        .filter((u: any) => u?.preposition)
+        .map((u: any) => ({
+          preposition: String(u.preposition).trim(),
+          meaning: String(u.meaning || '').trim(),
+        }));
+      const sCtxs: EnrichedPressContext[] = [];
+      const sSeenCtx = new Set<string>();
+      for (const c of Array.isArray(rs.contexts) ? rs.contexts : []) {
+        if (!c || typeof c.sentence !== 'string') continue;
+        const sent = c.sentence.trim();
+        if ((sent.match(/[\u0600-\u06FF]/g) || []).length < 8) continue;
+        const ck = stripHarakat(sent).slice(0, 35);
+        if (sSeenCtx.has(ck)) continue;
+        sSeenCtx.add(ck);
+        const rawS = String(c.source || '').replace(/\s*\(YZ\)\s*/g, '').trim();
+        const safeS =
+          rawS && /(Fusha|Kitab|Edebiyat|Hikâye|Hikaye|Hitabet|İktisat|Hukuk|Roman|Eser|Diyalog|Book|Literature)/i.test(rawS)
+            ? rawS
+            : isDua
+            ? 'Fusha Diyalog'
+            : 'Fusha Kullanım';
+        sCtxs.push({
+          sentence: sent,
+          source: safeS,
+          category: validDomainSet.has(c.category) ? c.category : '',
+          date: todayStr,
+          url: '',
+          note: String(c.note || '').trim(),
+        });
+        if (sCtxs.length >= 2) break;
+      }
+
+      parsedSenses.push({
+        id: generateId(),
+        vocalizedWord: String(rs.vocalizedWord || '').trim() || canonicalWord,
+        meaning: sMeaning,
+        nuance: String(rs.nuance || '').trim(),
+        typeTags: sTags.length > 0 ? sTags : cleanTypeTags.filter((t) => t !== 'Ecnâs'),
+        morphology: {
+          root: String(sMorph.root || (parsed.morphology as any)?.root || '').trim(),
+          forms: String(sMorph.forms || '').trim(),
+          preposition:
+            String(sMorph.preposition || '').trim() ||
+            sPreps.map((u) => u.preposition).join(' / '),
+        },
+        prepositionUsages: sPreps,
+        synonyms: (Array.isArray(rs.synonyms) ? rs.synonyms : []).filter(
+          (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
+        ),
+        antonyms: (Array.isArray(rs.antonyms) ? rs.antonyms : []).filter(
+          (a: unknown): a is string => typeof a === 'string' && a.trim().length > 0
+        ),
+        contexts: sCtxs.map((c) => ({ ...c, id: generateId() })),
+      });
+      if (parsedSenses.length >= 5) break;
+    }
+  }
+
+  if (parsedSenses.length >= 2 && !cleanTypeTags.includes('Ecnâs')) {
+    cleanTypeTags.push('Ecnâs');
+  }
+
+  const rawMeaningsArray: string[] =
+    parsedSenses.length >= 2
+      ? parsedSenses.map((s) => s.meaning)
+      : Array.isArray(parsed.meanings)
+      ? parsed.meanings
+          .filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0)
+          .map((m: string) => m.trim())
+      : [];
   const primaryMeaningStr = String(parsed.meaning || '').trim();
   const parsedMeanings = parseMeanings(
     formatMeaningsForStorage(
@@ -1237,34 +1327,50 @@ async function directMobileGeminiEnrich(params: {
   ).slice(0, 6);
   const combinedMeaning = formatMeaningsForStorage(parsedMeanings) || primaryMeaningStr;
 
+  const topContexts =
+    contexts.length > 0
+      ? contexts
+      : parsedSenses[0]?.contexts?.map((c) => ({
+          sentence: c.sentence,
+          source: c.source,
+          category: c.category,
+          date: c.date,
+          url: c.url || '',
+          note: c.note || '',
+        })) || [];
+
   return {
     mode: 'gemini-grounded',
     quota: quotaAfter,
-    warning: searchWarning,
+    warning: topContexts.length === 0 ? searchWarning : undefined,
     data: {
       canonicalWord,
       vocalizedWord: canonicalWord,
       originalInput: params.word,
       meaning: combinedMeaning,
       meanings: parsedMeanings,
-      nuance: String(parsed.nuance || '').trim(),
+      nuance: String(parsed.nuance || parsedSenses[0]?.nuance || '').trim(),
       typeTags: cleanTypeTags,
       domainTags: (Array.isArray(parsed.domainTags) ? parsed.domainTags : []).filter(
         (d: unknown): d is string => typeof d === 'string' && validDomainSet.has(d)
       ),
       morphology: {
-        root: String((parsed.morphology as any)?.root || '').trim(),
-        forms: formsStr,
-        preposition: finalMorphPrep,
+        root: String((parsed.morphology as any)?.root || parsedSenses[0]?.morphology?.root || '').trim(),
+        forms: formsStr || parsedSenses[0]?.morphology?.forms || '',
+        preposition: finalMorphPrep || parsedSenses[0]?.morphology?.preposition || '',
       },
-      prepositionUsages: finalPrepUsages,
-      synonyms: (Array.isArray(parsed.synonyms) ? parsed.synonyms : []).filter(
-        (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
-      ),
-      antonyms: (Array.isArray(parsed.antonyms) ? parsed.antonyms : []).filter(
-        (a: unknown): a is string => typeof a === 'string' && a.trim().length > 0
-      ),
-      contexts,
+      prepositionUsages:
+        finalPrepUsages.length > 0 ? finalPrepUsages : parsedSenses[0]?.prepositionUsages || [],
+      synonyms:
+        Array.isArray(parsed.synonyms) && parsed.synonyms.length > 0
+          ? parsed.synonyms.filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          : parsedSenses[0]?.synonyms || [],
+      antonyms:
+        Array.isArray(parsed.antonyms) && parsed.antonyms.length > 0
+          ? parsed.antonyms.filter((a: unknown): a is string => typeof a === 'string' && a.trim().length > 0)
+          : parsedSenses[0]?.antonyms || [],
+      contexts: topContexts,
+      senses: parsedSenses.length >= 2 ? parsedSenses : undefined,
     },
   };
 }

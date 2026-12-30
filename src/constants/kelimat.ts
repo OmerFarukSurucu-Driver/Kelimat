@@ -8,6 +8,7 @@ export const TYPE_TAGS = [
   'İsim',
   'Sıfat',
   'Zarf',
+  'Ecnâs',
   'Tabir',
   'Kalıp',
   'Mesel',

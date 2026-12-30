@@ -602,6 +602,12 @@ export function buildUnifiedLexiconPrompt(params: {
   const cleanPreferredTags = Array.from(
     new Set(preferredTags.filter((tag) => allowedTypeTags.includes(tag)))
   );
+  const wantsFullEcnas = cleanPreferredTags.includes('Ecnâs');
+  const requestedUserMeanings = (meaning || '')
+    .split(/\r?\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hasMultipleUserMeanings = requestedUserMeanings.length >= 2;
 
   let userTagConstraintBlock = '';
   if (cleanPreferredTags.length > 0) {
@@ -616,6 +622,11 @@ export function buildUnifiedLexiconPrompt(params: {
     );
 
     const specificRules: string[] = [];
+    if (wantsFullEcnas) {
+      specificRules.push(
+        `- Kullanıcı özellikle [Ecnâs] etiketini seçti: Bu kelimeyi eşsesli / çok anlamlı (أجناس / مشترك لفظي) olarak BÜTÜN önemli müstakil manalarıyla tahlil et! "senses" dizisinde 2 ile 5 arasında ayrı kart üret (farklı harekeli okuyuşlar varsa her kartın kendi "vocalizedWord" alanına o okuyuşu yaz; örn. بَرّ / بِرّ / بُرّ veya عَيْنٌ için göz / pınar / casus / ileri gelen / bizzat). HER BİR kart kendi müstakil Arapça Fusha tanımına ("meaning"), nüansına ("nuance"), sözcük türüne ("typeTags"), kök ve çekim/çoğul bilgisine ("morphology"), harf-i cerlerine ("prepositionUsages"), eş ve zıt anlamlılarına ("synonyms", "antonyms") ve O MANAYI DOĞRUDAN ÖRNEKLEYEN 1–2 harekeli Fusha bağlam cümlesine ("contexts") sahip olmalıdır!`
+      );
+    }
     if (phraseTags.length > 0) {
       specificRules.push(
         `- Kullanıcı [${phraseTags.join(', ')}] etiketini seçti: İfadeyi kesinlikle bu türde ve BÜTÜN hâliyle tahlil et; asla tek bir fiile indirgeme.`
@@ -645,14 +656,29 @@ export function buildUnifiedLexiconPrompt(params: {
    - Aşağıdaki genel varsayılan kurallar bu seçimle çelişirse DAİMA kullanıcının seçtiği etiket geçerlidir!\n`;
   }
 
+  const ecnasDirective = wantsFullEcnas
+    ? `\n5. ECNÂS / ÇOKLU KART KURALI ("senses" — ZORUNLU TAM TAHLİL):
+   - "Ecnâs" etiketi seçildiği için "senses" dizisini MUTLAKA kelimenin 2–5 farklı yaygın manasıyla doldur (en yaygın 1. manayı ayrıca üst düzey alanlara da yaz).
+   - HER bir sense nesnesi eksiksiz olsun: { "vocalizedWord", "meaning", "nuance", "typeTags", "morphology": { "root", "forms", "preposition" }, "prepositionUsages", "synonyms", "antonyms", "contexts": [1-2 cümle] }.
+   - Her sense nesnesindeki "contexts" cümleleri YALNIZCA O SENSE'İN MANASINI net biçimde gösteren harekeli Fusha cümleler olmalıdır.`
+    : hasMultipleUserMeanings
+    ? `\n5. KULLANICININ GİRDİĞİ ÇOKLU MANALAR ("senses" — HER MANA İÇİN AYRI TAM KART):
+   - Kullanıcı bu kelime için şu ${requestedUserMeanings.length} ayrı manayı belirtti:
+     ${requestedUserMeanings.map((m, i) => `${i + 1}. ${m}`).join('\n     ')}
+   - "senses" dizisinde BU MANALARIN HER BİRİ için ayrı ve eksiksiz bir kart nesnesi üret (Arapça Fusha tanım, nüans, o manaya ait morfoloji/çoğul/çekim, harf-i cerler, eş/zıt anlamlılar ve o manayı doğrudan örnekleyen 1–2 harekeli Fusha cümle!).`
+    : `\n5. ECNÂS / ÇOK ANLAMLILIK KURALI ("senses" — İHTİYATLI):
+   - "Ecnâs" etiketi SEÇİLMEMİŞTİR. Varsayılan olarak kelimenin tek bir ana manasına odaklan ve "senses": [] bırak.
+   - ANCAK kelime günlük ve modern Arapçada herkesçe çok yaygın kullanılan, birbirinden tamamen ayrı 2–3 ana manaya sahipse (örn. عَيْن: göz / pınar / casus; سَاعَة: saat / kıyamet; دَار: ev / dönmek; ضَرَبَ: vurmak / örnek vermek; عَقْد: sözleşme / on yıl / kolye) yalnızca bu en yaygın 2–3 manayı eksiksiz kart nesneleri hâlinde "senses" dizisine ekleyebilirsin (her biri kendi Arapça tanımı, morfolojisi, eş/zıt anlamları ve 1–2 Fusha bağlam cümlesiyle birlikte). Nadir/arkaik manaları ekleme!`;
+
   const outputLangDirective = `\n4. لغة الشرح (العربية الفصحى دائماً — إلزامي مهما كانت لغة الواجهة!):
    - اكتب الحقول التالية **باللغة العربية الفصحى فقط** (أسلوب المعجم الوسيط: تعريف معجمي موجز ودقيق وواضح، وبلا ترجمة تركية أو إنجليزية نهائياً):
      * "meaning": المعنى الأساسي المختصر والدقيق بالعربية الفصحى.
-     * "meanings": مصفوفة المعاني المستقلة بالعربية الفصحى. إن كان اللفظ مشتركاً لفظياً / ذا أجناس ومعانٍ متعددة متمايزة (مثل: عَيْن ← العضو الباصر / ينبوع الماء / الجاسوس / الذات والنفس، أو قَرْء، خَال، ضَرَبَ، عَقْد، سَاعَة) فأورد أهم المعاني المستقلة (2 إلى 5 معانٍ واضحة مرتبة من الأشهر إلى الأقل، كل معنى في عنصر مستقل). وإن كان للفظ معنى واحد رئيسي فاجعل المصفوفة من عنصر واحد يطابق "meaning".
+     * "meanings": مصفوفة المعاني (طابقها مع معاني "senses" إن وُجدت، وإلا فاجعلها من عنصر واحد يطابق "meaning").
      * "nuance": ملاحظة الاستعمال والفروق الدقيقة بالعربية الفصحى المختصرة.
      * "prepositionUsages[].meaning": المعنى المكتسب مع كل حرف جر بالعربية الفصحى المختصرة.
      * "contexts[].note": ملاحظة سياقية موجزة بالعربية الفصحى.
-   - أبقِ قيم "typeTags" حرفياً من القائمة المسموح بها أعلاه (${allowedTypeTags.join(', ')}) دون ترجمتها.`;
+     * وكذلك جميع الحقول النصية داخل كل عنصر في "senses[]" (meaning, nuance, prepositionUsages[].meaning, contexts[].note) يجب أن تكون بالعربية الفصحى فقط.
+   - أبقِ قيم "typeTags" (سواءً في المستوى الأعلى أو داخل "senses[]") حرفياً من القائمة المسموح بها أعلاه (${allowedTypeTags.join(', ')}) دون ترجمتها.`;
 
   const { kind } = classification;
   const preferredList =
@@ -756,7 +782,7 @@ ${canonicalRule}
    - Yalnızca şu listeden KESİN uyanları seç: ${allowedTypeTags.join(', ')}
    - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü (veya kullanıcının seçtiği türü) kullan.
    - Uymuyorsa [] boş bırak; "domainTags" daima [] olsun.
-${contextRule}${outputLangDirective}
+${contextRule}${outputLangDirective}${ecnasDirective}
 
 YALNIZCA geçerli JSON döndür:
 {
@@ -779,6 +805,21 @@ YALNIZCA geçerli JSON döndür:
       "date": "",
       "url": "",
       "note": ""
+    }
+  ],
+  "senses": [
+    {
+      "vocalizedWord": "",
+      "meaning": "",
+      "nuance": "",
+      "typeTags": [],
+      "morphology": { "root": "", "forms": "", "preposition": "" },
+      "prepositionUsages": [],
+      "synonyms": [],
+      "antonyms": [],
+      "contexts": [
+        { "sentence": "", "source": "", "category": "", "date": "", "url": "", "note": "" }
+      ]
     }
   ]
 }`;

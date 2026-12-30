@@ -21,7 +21,13 @@ import {
   type AIQuotaInfo,
   type EnrichedPressContext,
 } from '../services/aiPressService';
-import type { PrepositionUsage, PressContext, PressSource, WordEntry } from '../types/kelimat';
+import type {
+  PrepositionUsage,
+  PressContext,
+  PressSource,
+  WordEntry,
+  WordSense,
+} from '../types/kelimat';
 import {
   buildMarkedSourceUrl,
   formatMeaningsForStorage,
@@ -32,7 +38,7 @@ import {
   stripHarakat,
 } from '../utils/arabic';
 import { compressImageToBlob } from '../utils/db';
-import { isPredominantlyArabic } from '../utils/normalizeEntry';
+import { getEntrySenses, isPredominantlyArabic } from '../utils/normalizeEntry';
 import { createInitialSRS } from '../utils/srs';
 import { useI18n } from '../i18n/I18nContext';
 import { AudioPlayer, BlobImage } from './MediaWidgets';
@@ -45,6 +51,62 @@ interface EntryFormModalProps {
   showToast?: (msg: string) => void;
 }
 
+interface SenseDraft {
+  id: string;
+  vocalizedWord: string;
+  meaning: string;
+  nuance: string;
+  typeTags: string[];
+  root: string;
+  forms: string;
+  preposition: string;
+  prepositionUsages: PrepositionUsage[];
+  synonymsInput: string;
+  antonymsInput: string;
+  contexts: PressContext[];
+}
+
+function createEmptySenseDraft(inheritedRoot = '', inheritedWord = ''): SenseDraft {
+  return {
+    id: generateId(),
+    vocalizedWord: inheritedWord,
+    meaning: '',
+    nuance: '',
+    typeTags: [],
+    root: inheritedRoot,
+    forms: '',
+    preposition: '',
+    prepositionUsages: [],
+    synonymsInput: '',
+    antonymsInput: '',
+    contexts: [],
+  };
+}
+
+function wordSenseToDraft(sense: WordSense, fallbackWord: string): SenseDraft {
+  return {
+    id: sense.id || generateId(),
+    vocalizedWord: sense.vocalizedWord || fallbackWord,
+    meaning: sense.meaning || '',
+    nuance: sense.nuance || '',
+    typeTags: Array.isArray(sense.typeTags) ? sense.typeTags : [],
+    root: sense.morphology?.root || '',
+    forms: sense.morphology?.forms || '',
+    preposition: sense.morphology?.preposition || '',
+    prepositionUsages: Array.isArray(sense.prepositionUsages)
+      ? sense.prepositionUsages
+          .filter((u): u is PrepositionUsage => Boolean(u && typeof u === 'object'))
+          .map((u) => ({
+            preposition: typeof u.preposition === 'string' ? u.preposition : '',
+            meaning: typeof u.meaning === 'string' ? u.meaning : '',
+          }))
+      : [],
+    synonymsInput: (Array.isArray(sense.synonyms) ? sense.synonyms : []).join('، '),
+    antonymsInput: (Array.isArray(sense.antonyms) ? sense.antonyms : []).join('، '),
+    contexts: Array.isArray(sense.contexts) ? sense.contexts : [],
+  };
+}
+
 export default function EntryFormModal({
   initialEntry,
   pressSources = DEFAULT_PRESS_SOURCES,
@@ -54,37 +116,24 @@ export default function EntryFormModal({
 }: EntryFormModalProps) {
   const { t, tTag } = useI18n();
   const [word, setWord] = useState(initialEntry?.word || '');
-  const [meanings, setMeanings] = useState<string[]>(() => {
-    const parsed = parseMeanings(initialEntry?.meaning);
-    return parsed.length > 0 ? parsed : [''];
-  });
-  const [meaningTouched, setMeaningTouched] = useState(false);
-  const [tagsTouched, setTagsTouched] = useState(false);
-  const [nuance, setNuance] = useState(initialEntry?.nuance || '');
   const [dateKey, setDateKey] = useState(initialEntry?.dateKey || getTodayDateKey());
   const [typeTags, setTypeTags] = useState<string[]>(initialEntry?.typeTags || []);
-  const [root, setRoot] = useState(initialEntry?.morphology?.root || '');
-  const [forms, setForms] = useState(initialEntry?.morphology?.forms || '');
-  const [preposition, setPreposition] = useState(initialEntry?.morphology?.preposition || '');
-  const [prepositionUsages, setPrepositionUsages] = useState<PrepositionUsage[]>(() =>
-    Array.isArray(initialEntry?.prepositionUsages)
-      ? initialEntry.prepositionUsages
-          .filter((u): u is PrepositionUsage => Boolean(u && typeof u === 'object'))
-          .map((u) => ({
-            preposition: typeof u.preposition === 'string' ? u.preposition : '',
-            meaning: typeof u.meaning === 'string' ? u.meaning : '',
-          }))
-      : []
-  );
-  const [synonymsInput, setSynonymsInput] = useState(
-    (Array.isArray(initialEntry?.synonyms) ? initialEntry.synonyms : []).join('، ')
-  );
-  const [antonymsInput, setAntonymsInput] = useState(
-    (Array.isArray(initialEntry?.antonyms) ? initialEntry.antonyms : []).join('، ')
-  );
-  const [contexts, setContexts] = useState<PressContext[]>(
-    Array.isArray(initialEntry?.contexts) ? initialEntry.contexts : []
-  );
+  const [meaningTouched, setMeaningTouched] = useState(false);
+  const [tagsTouched, setTagsTouched] = useState(false);
+
+  const [senseDrafts, setSenseDrafts] = useState<SenseDraft[]>(() => {
+    if (initialEntry) {
+      return getEntrySenses(initialEntry).map((s) => wordSenseToDraft(s, initialEntry.word));
+    }
+    return [createEmptySenseDraft()];
+  });
+  const [activeSenseIdx, setActiveSenseIdx] = useState(0);
+  const safeSenseIdx = Math.min(activeSenseIdx, Math.max(0, senseDrafts.length - 1));
+  const activeSense = senseDrafts[safeSenseIdx] || senseDrafts[0];
+
+  const updateActiveSense = (updater: (prev: SenseDraft) => SenseDraft) => {
+    setSenseDrafts((prev) => prev.map((s, idx) => (idx === safeSenseIdx ? updater(s) : s)));
+  };
 
   // Manual Context inline drawer inside EntryFormModal
   const [showAddCtx, setShowAddCtx] = useState(false);
@@ -230,11 +279,29 @@ export default function EntryFormModal({
       url: ctxUrl.trim(),
       note: ctxNote.trim(),
     };
-    setContexts((prev) => [newCtx, ...prev]);
+    updateActiveSense((s) => ({ ...s, contexts: [newCtx, ...s.contexts] }));
     setCtxSentence('');
     setCtxUrl('');
     setCtxNote('');
     setShowAddCtx(false);
+  };
+
+  const handleAddSenseCard = () => {
+    const inheritedRoot = senseDrafts[0]?.root || '';
+    const nextIdx = senseDrafts.length;
+    setSenseDrafts((prev) => [...prev, createEmptySenseDraft(inheritedRoot, word.trim())]);
+    setActiveSenseIdx(nextIdx);
+    setMeaningTouched(true);
+    setShowAddCtx(false);
+  };
+
+  const handleRemoveSenseCard = (idxToRemove: number) => {
+    if (senseDrafts.length <= 1) return;
+    setSenseDrafts((prev) => prev.filter((_, idx) => idx !== idxToRemove));
+    setActiveSenseIdx((curr) =>
+      curr >= idxToRemove ? Math.max(0, curr - 1) : curr
+    );
+    setMeaningTouched(true);
   };
 
   const handleAIAnalyzeAndFetch = async () => {
@@ -252,7 +319,7 @@ export default function EntryFormModal({
     const userSelectedTags =
       !initialEntry || tagsTouched || !arabicWordChangedFromInitial ? typeTags : [];
 
-    const currentMeaningCombined = formatMeaningsForStorage(meanings);
+    const currentMeaningCombined = formatMeaningsForStorage(senseDrafts.map((s) => s.meaning));
     const meaningHintForAI =
       arabicWordChangedFromInitial && !meaningTouched
         ? ''
@@ -284,62 +351,89 @@ export default function EntryFormModal({
         setWord(nextCanonical);
       }
 
-      const incomingMeanings =
-        Array.isArray(d.meanings) && d.meanings.length > 0
-          ? d.meanings
-          : parseMeanings(d.meaning);
-      if (
-        incomingMeanings.length > 0 &&
-        (!currentMeaningCombined || !meaningTouched || arabicWordChangedFromInitial)
-      ) {
-        setMeanings(incomingMeanings);
-        setMeaningTouched(false);
-      }
-
-      if (isFullAI) {
-        // Full AI tashih: overwrite & correct ALL linguistic fields cleanly (honoring selected tags!)
-        if (d.nuance !== undefined) setNuance(d.nuance || '');
-        if (Array.isArray(d.typeTags)) setTypeTags(d.typeTags);
-        if (d.morphology) {
-          setRoot(d.morphology.root || '');
-          setForms(d.morphology.forms || '');
-          setPreposition(d.morphology.preposition || '');
-        }
-        if (Array.isArray(d.prepositionUsages)) {
-          setPrepositionUsages(d.prepositionUsages);
-        }
-        if (Array.isArray(d.synonyms)) {
-          setSynonymsInput(d.synonyms.join('، '));
-        }
-        if (Array.isArray(d.antonyms)) {
-          setAntonymsInput(d.antonyms.join('، '));
-        }
-      } else {
-        // Offline fallback: only fill empty fields so we never wipe valid data without Gemini
-        if (!nuance.trim() && d.nuance) setNuance(d.nuance);
-        if (Array.isArray(d.typeTags) && d.typeTags.length > 0 && typeTags.length === 0) {
-          setTypeTags(d.typeTags);
-        }
-        if (d.morphology?.root) setRoot(d.morphology.root);
-        if (d.morphology?.forms) setForms(d.morphology.forms);
-        if (d.morphology?.preposition && !preposition.trim()) {
-          setPreposition(d.morphology.preposition);
-        }
-        if (Array.isArray(d.prepositionUsages) && d.prepositionUsages.length > 0) {
-          setPrepositionUsages(d.prepositionUsages);
-        }
-        if (!synonymsInput.trim() && d.synonyms?.length) setSynonymsInput(d.synonyms.join('، '));
-        if (!antonymsInput.trim() && d.antonyms?.length) setAntonymsInput(d.antonyms.join('، '));
-      }
-
-      if (d.contexts?.length) {
-        setContexts((prev) =>
-          arabicWordChangedFromInitial ? mergeContexts([], d.contexts) : mergeContexts(prev, d.contexts)
+      if (isFullAI && Array.isArray(d.senses) && d.senses.length >= 2) {
+        // Multi-sense Ecnâs result: build a complete, independent card draft for EVERY sense!
+        const nextDrafts = d.senses.map((s) =>
+          wordSenseToDraft(s, nextCanonical || typedWord)
         );
-      } else if (arabicWordChangedFromInitial) {
-        setContexts([]);
+        setSenseDrafts(nextDrafts);
+        setActiveSenseIdx(0);
+        setMeaningTouched(false);
+        const nextTags = Array.isArray(d.typeTags) ? [...d.typeTags] : [...typeTags];
+        if (!nextTags.includes('Ecnâs')) nextTags.push('Ecnâs');
+        setTypeTags(nextTags);
+      } else {
+        const incomingMeanings =
+          Array.isArray(d.meanings) && d.meanings.length > 0
+            ? d.meanings
+            : parseMeanings(d.meaning);
+
+        if (isFullAI) {
+          if (Array.isArray(d.typeTags)) setTypeTags(d.typeTags);
+          setSenseDrafts((prev) => {
+            const targetIdx = Math.min(activeSenseIdx, Math.max(0, prev.length - 1));
+            return prev.map((draft, idx) => {
+              if (idx !== targetIdx) return draft;
+              return {
+                ...draft,
+                vocalizedWord: nextCanonical || draft.vocalizedWord || typedWord,
+                meaning:
+                  incomingMeanings[0] &&
+                  (!draft.meaning.trim() || !meaningTouched || arabicWordChangedFromInitial)
+                    ? incomingMeanings[0]
+                    : draft.meaning,
+                nuance: d.nuance !== undefined ? d.nuance || '' : draft.nuance,
+                typeTags: Array.isArray(d.typeTags) ? d.typeTags : draft.typeTags,
+                root: d.morphology ? d.morphology.root || '' : draft.root,
+                forms: d.morphology ? d.morphology.forms || '' : draft.forms,
+                preposition: d.morphology ? d.morphology.preposition || '' : draft.preposition,
+                prepositionUsages: Array.isArray(d.prepositionUsages)
+                  ? d.prepositionUsages
+                  : draft.prepositionUsages,
+                synonymsInput: Array.isArray(d.synonyms)
+                  ? d.synonyms.join('، ')
+                  : draft.synonymsInput,
+                antonymsInput: Array.isArray(d.antonyms)
+                  ? d.antonyms.join('، ')
+                  : draft.antonymsInput,
+                contexts: d.contexts?.length
+                  ? arabicWordChangedFromInitial
+                    ? mergeContexts([], d.contexts)
+                    : mergeContexts(draft.contexts, d.contexts)
+                  : arabicWordChangedFromInitial
+                  ? []
+                  : draft.contexts,
+              };
+            });
+          });
+          setMeaningTouched(false);
+        } else {
+          // Offline fallback: only fill empty fields on the active card
+          if (Array.isArray(d.typeTags) && d.typeTags.length > 0 && typeTags.length === 0) {
+            setTypeTags(d.typeTags);
+          }
+          updateActiveSense((draft) => ({
+            ...draft,
+            meaning: !draft.meaning.trim() && incomingMeanings[0] ? incomingMeanings[0] : draft.meaning,
+            nuance: !draft.nuance.trim() && d.nuance ? d.nuance : draft.nuance,
+            root: d.morphology?.root || draft.root,
+            forms: d.morphology?.forms || draft.forms,
+            preposition: !draft.preposition.trim() && d.morphology?.preposition ? d.morphology.preposition : draft.preposition,
+            prepositionUsages:
+              draft.prepositionUsages.length === 0 && d.prepositionUsages?.length
+                ? d.prepositionUsages
+                : draft.prepositionUsages,
+            synonymsInput: !draft.synonymsInput.trim() && d.synonyms?.length ? d.synonyms.join('، ') : draft.synonymsInput,
+            antonymsInput: !draft.antonymsInput.trim() && d.antonyms?.length ? d.antonyms.join('، ') : draft.antonymsInput,
+            contexts: d.contexts?.length ? mergeContexts(draft.contexts, d.contexts) : draft.contexts,
+          }));
+        }
       }
 
+      const totalCtxCount =
+        Array.isArray(d.senses) && d.senses.length >= 2
+          ? d.senses.reduce((acc, s) => acc + (s.contexts?.length || 0), 0)
+          : d.contexts?.length || 0;
       const maziPrefix = normalizedChanged
         ? t('formNormalizedPrefix', { from: typedWord, to: nextCanonical })
         : '';
@@ -349,8 +443,8 @@ export default function EntryFormModal({
         setAiNotice(
           `${maziPrefix}${
             initialEntry
-              ? t('formNoticeCorrected', { count: d.contexts?.length || 0 })
-              : t('formNoticeAnalyzed', { count: d.contexts?.length || 0 })
+              ? t('formNoticeCorrected', { count: totalCtxCount })
+              : t('formNoticeAnalyzed', { count: totalCtxCount })
           }`
         );
       }
@@ -368,6 +462,31 @@ export default function EntryFormModal({
     }
   };
 
+  const draftToWordSense = (draft: SenseDraft, fallbackWord: string): WordSense => {
+    const cleanPreps = (Array.isArray(draft.prepositionUsages) ? draft.prepositionUsages : [])
+      .filter((u) => u && typeof u.preposition === 'string' && u.preposition.trim().length > 0)
+      .map((u) => ({
+        preposition: u.preposition.trim(),
+        meaning: typeof u.meaning === 'string' ? u.meaning.trim() : '',
+      }));
+    return {
+      id: draft.id || generateId(),
+      vocalizedWord: draft.vocalizedWord.trim() || fallbackWord,
+      meaning: draft.meaning.trim(),
+      nuance: draft.nuance.trim(),
+      typeTags: draft.typeTags.length > 0 ? draft.typeTags : typeTags.filter((tag) => tag !== 'Ecnâs'),
+      morphology: {
+        root: draft.root.trim(),
+        forms: draft.forms.trim(),
+        preposition: draft.preposition.trim() || cleanPreps.map((u) => u.preposition).join(' / '),
+      },
+      prepositionUsages: cleanPreps,
+      synonyms: parseList(draft.synonymsInput),
+      antonyms: parseList(draft.antonymsInput),
+      contexts: Array.isArray(draft.contexts) ? draft.contexts : [],
+    };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (aiBusy || saving) return;
@@ -379,37 +498,35 @@ export default function EntryFormModal({
       return;
     }
 
-    let finalMeaning = formatMeaningsForStorage(meanings);
-    let finalNuance = nuance.trim();
-    let finalTypeTags = Array.isArray(typeTags) ? typeTags : [];
-    let finalRoot = root.trim();
-    let finalForms = forms.trim();
-    let finalPrep = preposition.trim();
-    let finalPrepUsages = (Array.isArray(prepositionUsages) ? prepositionUsages : [])
-      .filter((u) => u && typeof u.preposition === 'string' && u.preposition.trim().length > 0)
-      .map((u) => ({
-        preposition: u.preposition.trim(),
-        meaning: typeof u.meaning === 'string' ? u.meaning.trim() : '',
-      }));
-    let finalSynonyms = parseList(synonymsInput);
-    let finalAntonyms = parseList(antonymsInput);
-    let finalContexts = Array.isArray(contexts) ? contexts : [];
+    let finalTypeTags = Array.isArray(typeTags) ? [...typeTags] : [];
+    let workingDrafts = senseDrafts.map((d) => ({ ...d }));
+    const nonEmptyDrafts = workingDrafts.filter((d) => d.meaning.trim().length > 0);
+    const hasIncompleteSense = workingDrafts.some(
+      (d) =>
+        !d.root.trim() ||
+        !d.forms.trim() ||
+        d.contexts.length === 0 ||
+        !d.meaning.trim()
+    );
 
     const shouldAutoEnrich =
-      !initialEntry &&
-      getAutoEnrichPref() &&
-      (!finalRoot || !finalForms || finalContexts.length === 0 || !finalMeaning);
+      !initialEntry && getAutoEnrichPref() && hasIncompleteSense;
 
     if (shouldAutoEnrich) {
       setAiBusy(true);
       setAiNotice(t('formAutoEnrichNotice'));
       try {
+        const isMulti = nonEmptyDrafts.length >= 2 || finalTypeTags.includes('Ecnâs');
+        const reqTags =
+          isMulti && !finalTypeTags.includes('Ecnâs')
+            ? [...finalTypeTags, 'Ecnâs']
+            : finalTypeTags;
         const res = await enrichWordWithAI({
           word: finalWord,
-          meaning: finalMeaning,
-          forms: finalForms,
-          typeTags: finalTypeTags,
-          preferredTags: finalTypeTags,
+          meaning: formatMeaningsForStorage(nonEmptyDrafts.map((d) => d.meaning)),
+          forms: workingDrafts[0]?.forms || '',
+          typeTags: reqTags,
+          preferredTags: reqTags,
           domains: pressSources.map((s) => s.domain),
           onlyContexts: false,
           uiLang: 'ar',
@@ -417,24 +534,43 @@ export default function EntryFormModal({
         const d = res.data;
         const nextCanonical = d.canonicalWord || d.vocalizedWord || '';
         if (nextCanonical) finalWord = nextCanonical;
-        if (!finalMeaning) {
+        if (finalTypeTags.length === 0 && Array.isArray(d.typeTags)) {
+          finalTypeTags = d.typeTags;
+        }
+        if (Array.isArray(d.senses) && d.senses.length >= 2) {
+          workingDrafts = d.senses.map((s) => wordSenseToDraft(s, finalWord));
+          if (!finalTypeTags.includes('Ecnâs')) finalTypeTags.push('Ecnâs');
+        } else {
+          const first = workingDrafts[0] || createEmptySenseDraft('', finalWord);
           const aiMeanings =
             Array.isArray(d.meanings) && d.meanings.length > 0
               ? d.meanings
               : parseMeanings(d.meaning);
-          finalMeaning = formatMeaningsForStorage(aiMeanings) || d.meaning || '';
+          workingDrafts[0] = {
+            ...first,
+            vocalizedWord: first.vocalizedWord.trim() || finalWord,
+            meaning: first.meaning.trim() || aiMeanings[0] || d.meaning || '',
+            nuance: first.nuance.trim() || d.nuance || '',
+            root: first.root.trim() || d.morphology?.root || '',
+            forms: first.forms.trim() || d.morphology?.forms || '',
+            preposition: first.preposition.trim() || d.morphology?.preposition || '',
+            prepositionUsages:
+              first.prepositionUsages.length > 0
+                ? first.prepositionUsages
+                : Array.isArray(d.prepositionUsages)
+                ? d.prepositionUsages
+                : [],
+            synonymsInput:
+              first.synonymsInput.trim() ||
+              (Array.isArray(d.synonyms) ? d.synonyms.join('، ') : ''),
+            antonymsInput:
+              first.antonymsInput.trim() ||
+              (Array.isArray(d.antonyms) ? d.antonyms.join('، ') : ''),
+            contexts: d.contexts?.length
+              ? mergeContexts(first.contexts, d.contexts)
+              : first.contexts,
+          };
         }
-        if (!finalNuance && d.nuance) finalNuance = d.nuance;
-        if (finalTypeTags.length === 0 && Array.isArray(d.typeTags)) finalTypeTags = d.typeTags;
-        if (!finalRoot && d.morphology?.root) finalRoot = d.morphology.root;
-        if (!finalForms && d.morphology?.forms) finalForms = d.morphology.forms;
-        if (!finalPrep && d.morphology?.preposition) finalPrep = d.morphology.preposition;
-        if (finalPrepUsages.length === 0 && Array.isArray(d.prepositionUsages)) {
-          finalPrepUsages = d.prepositionUsages;
-        }
-        if (finalSynonyms.length === 0 && d.synonyms?.length) finalSynonyms = d.synonyms;
-        if (finalAntonyms.length === 0 && d.antonyms?.length) finalAntonyms = d.antonyms;
-        if (d.contexts?.length) finalContexts = mergeContexts(finalContexts, d.contexts);
       } catch {
         // Proceed with save even if offline/AI fails
       } finally {
@@ -442,31 +578,37 @@ export default function EntryFormModal({
       }
     }
 
-    if (!finalMeaning) {
+    const builtSenses = workingDrafts
+      .filter((d) => d.meaning.trim().length > 0)
+      .map((d) => draftToWordSense(d, finalWord));
+
+    if (builtSenses.length === 0) {
       const msg = t('formErrMeaningRequired');
       setAiNotice(msg);
       setSaveError(msg);
       return;
     }
 
+    const primarySense = builtSenses[0];
+    const isMultiSense = builtSenses.length >= 2;
+    if (isMultiSense && !finalTypeTags.includes('Ecnâs')) {
+      finalTypeTags.push('Ecnâs');
+    }
+
     const entry: WordEntry = {
       id: initialEntry?.id || generateId(),
       word: finalWord,
       wordPlain: stripHarakat(finalWord),
-      meaning: finalMeaning,
-      nuance: finalNuance,
+      meaning: formatMeaningsForStorage(builtSenses.map((s) => s.meaning)),
+      nuance: primarySense.nuance || '',
       dateKey: dateKey || initialEntry?.dateKey || getTodayDateKey(),
       createdAt: initialEntry?.createdAt || Date.now(),
       typeTags: finalTypeTags,
       domainTags: [],
-      morphology: {
-        root: finalRoot,
-        forms: finalForms,
-        preposition: finalPrep || finalPrepUsages.map((u) => u.preposition).join(' / '),
-      },
-      prepositionUsages: finalPrepUsages,
-      synonyms: finalSynonyms,
-      antonyms: finalAntonyms,
+      morphology: primarySense.morphology || { root: '', forms: '', preposition: '' },
+      prepositionUsages: primarySense.prepositionUsages || [],
+      synonyms: primarySense.synonyms || [],
+      antonyms: primarySense.antonyms || [],
       audioBlob: audioBlob || undefined,
       audioUrl: audioBlob ? undefined : audioUrl,
       audioPath: audioBlob ? audioPath : audioUrl ? audioPath : undefined,
@@ -475,7 +617,8 @@ export default function EntryFormModal({
       imagePath: imageBlob ? imagePath : imageUrl ? imagePath : undefined,
       imageCredit: imageBlob ? undefined : imageCredit,
       youtubeClips: initialEntry?.youtubeClips || [],
-      contexts: finalContexts,
+      contexts: primarySense.contexts || [],
+      senses: isMultiSense ? builtSenses : undefined,
       srs: initialEntry?.srs || createInitialSRS(),
     };
 
@@ -649,70 +792,116 @@ export default function EntryFormModal({
             )}
           </div>
 
+          {/* MULTI-SENSE / ECNÂS CARD SWITCHER + ACTIVE CARD FIELDS */}
           <div className="space-y-3">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
-                  {t('formMeaningLabel')} {getSavedGeminiKey() ? t('formMeaningAutoHint') : '*'}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMeanings((prev) => [...prev, '']);
-                    setMeaningTouched(true);
-                  }}
-                  className="px-2 py-0.5 text-[10px] font-mono-swiss uppercase border border-[var(--border-subtle)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] inline-flex items-center gap-1 transition-colors"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  {t('formAddMeaning').replace(/^\+\s*/, '')}
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {meanings.map((mItem, idx) => {
-                  const isArItem = isPredominantlyArabic(mItem);
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
+                {t('formMeaningLabel')} {getSavedGeminiKey() ? t('formMeaningAutoHint') : '*'}
+              </label>
+              <button
+                type="button"
+                onClick={handleAddSenseCard}
+                className="px-2 py-0.5 text-[10px] font-mono-swiss uppercase border border-[var(--border-subtle)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] inline-flex items-center gap-1 transition-colors"
+              >
+                <Plus className="w-3 h-3" aria-hidden="true" />
+                {t('formAddMeaning').replace(/^\+\s*/, '')}
+              </button>
+            </div>
+
+            {senseDrafts.length >= 2 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[var(--border-subtle)]">
+                {senseDrafts.map((draft, idx) => {
+                  const isActive = idx === safeSenseIdx;
+                  const preview = draft.meaning.trim().slice(0, 18);
                   return (
-                    <div key={idx} className="flex items-center gap-2">
-                      {meanings.length > 1 && (
-                        <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] w-5 text-center shrink-0">
+                    <div
+                      key={draft.id}
+                      className={`inline-flex items-center shrink-0 border transition-colors ${
+                        isActive
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSenseIdx(idx);
+                          setShowAddCtx(false);
+                        }}
+                        className="px-2.5 h-8 text-xs font-medium inline-flex items-center gap-1.5"
+                      >
+                        <span className="font-mono-swiss text-[10px] font-bold opacity-85">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                      )}
-                      <input
-                        type="text"
-                        dir="auto"
-                        required={idx === 0 && !getSavedGeminiKey()}
-                        value={mItem}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setMeanings((prev) => prev.map((v, i) => (i === idx ? val : v)));
-                          setMeaningTouched(true);
-                        }}
-                        placeholder={
-                          idx === 0 ? t('formMeaningPlaceholder') : t('formMeaningExtraPlaceholder')
-                        }
-                        className={`flex-1 px-3 py-2 border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)] ${
-                          isArItem ? 'font-arabic-ui text-base' : 'text-sm'
-                        }`}
-                      />
-                      {meanings.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMeanings((prev) => prev.filter((_, i) => i !== idx));
-                            setMeaningTouched(true);
-                          }}
-                          className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--signal-red)] shrink-0"
-                          title={t('formRemoveRowTitle')}
-                          aria-label={t('formRemoveRowTitle')}
+                        <span
+                          dir="auto"
+                          className={`max-w-[110px] truncate ${
+                            isPredominantlyArabic(preview) ? 'font-arabic-ui text-xs' : 'text-[11px]'
+                          }`}
                         >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
+                          {preview || t('formSenseCardTab', { num: idx + 1 })}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSenseCard(idx)}
+                        className={`h-8 w-6 flex items-center justify-center border-s transition-colors ${
+                          isActive
+                            ? 'border-white/25 hover:bg-white/15 text-white'
+                            : 'border-[var(--border-subtle)] hover:text-[var(--signal-red)] text-[var(--text-muted)]'
+                        }`}
+                        title={t('formRemoveRowTitle')}
+                        aria-label={t('formRemoveRowTitle')}
+                      >
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
                     </div>
                   );
                 })}
               </div>
+            )}
+
+            {senseDrafts.length >= 2 && (
+              <div>
+                <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
+                  {t('formSenseVocalizedLabel')}
+                </label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  value={activeSense.vocalizedWord}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateActiveSense((s) => ({ ...s, vocalizedWord: val }));
+                  }}
+                  placeholder={word || t('formWordPlaceholder')}
+                  className="w-full px-3 py-1.5 font-arabic text-xl border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
+                />
+              </div>
+            )}
+
+            <div>
+              <input
+                type="text"
+                dir="auto"
+                required={!getSavedGeminiKey() && safeSenseIdx === 0}
+                value={activeSense.meaning}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, meaning: val }));
+                  setMeaningTouched(true);
+                }}
+                placeholder={
+                  safeSenseIdx === 0
+                    ? t('formMeaningPlaceholder')
+                    : t('formMeaningExtraPlaceholder')
+                }
+                className={`w-full px-3 py-2 border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)] ${
+                  isPredominantlyArabic(activeSense.meaning) ? 'font-arabic-ui text-base' : 'text-sm'
+                }`}
+              />
             </div>
+
             <div>
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] mb-1">
                 {t('formNuanceLabel')}
@@ -720,11 +909,14 @@ export default function EntryFormModal({
               <textarea
                 rows={2}
                 dir="auto"
-                value={nuance}
-                onChange={(e) => setNuance(e.target.value)}
+                value={activeSense.nuance}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, nuance: val }));
+                }}
                 placeholder={t('formNuancePlaceholder')}
                 className={`w-full px-3 py-2 border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)] ${
-                  isPredominantlyArabic(nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
+                  isPredominantlyArabic(activeSense.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
                 }`}
               />
             </div>
@@ -738,8 +930,11 @@ export default function EntryFormModal({
               <input
                 type="text"
                 dir="rtl"
-                value={root}
-                onChange={(e) => setRoot(e.target.value)}
+                value={activeSense.root}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, root: val }));
+                }}
                 placeholder="ك ت ب"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -751,8 +946,11 @@ export default function EntryFormModal({
               <input
                 type="text"
                 dir="rtl"
-                value={forms}
-                onChange={(e) => setForms(e.target.value)}
+                value={activeSense.forms}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, forms: val }));
+                }}
                 placeholder="كَتَبَ / يَكْتُبُ / اُكْتُبْ / كِتَابَة"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -764,8 +962,11 @@ export default function EntryFormModal({
               <input
                 type="text"
                 dir="rtl"
-                value={preposition}
-                onChange={(e) => setPreposition(e.target.value)}
+                value={activeSense.preposition}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, preposition: val }));
+                }}
                 placeholder="إلى / عن / على"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -780,28 +981,33 @@ export default function EntryFormModal({
               <button
                 type="button"
                 onClick={() =>
-                  setPrepositionUsages((prev) => [...prev, { preposition: '', meaning: '' }])
+                  updateActiveSense((s) => ({
+                    ...s,
+                    prepositionUsages: [...s.prepositionUsages, { preposition: '', meaning: '' }],
+                  }))
                 }
                 className="px-2 py-0.5 text-[10px] font-mono-swiss uppercase border border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
               >
                 {t('formAddPrep')}
               </button>
             </div>
-            {prepositionUsages.length > 0 && (
+            {activeSense.prepositionUsages.length > 0 && (
               <div className="space-y-1.5">
-                {prepositionUsages.map((item, idx) => (
+                {activeSense.prepositionUsages.map((item, idx) => (
                   <div key={idx} className="flex items-center gap-2">
                     <input
                       type="text"
                       dir="rtl"
                       value={item.preposition}
-                      onChange={(e) =>
-                        setPrepositionUsages((prev) =>
-                          prev.map((u, i) =>
-                            i === idx ? { ...u, preposition: e.target.value } : u
-                          )
-                        )
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateActiveSense((s) => ({
+                          ...s,
+                          prepositionUsages: s.prepositionUsages.map((u, i) =>
+                            i === idx ? { ...u, preposition: val } : u
+                          ),
+                        }));
+                      }}
                       placeholder="في / عن / بـ"
                       className="w-24 px-2 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)]"
                     />
@@ -809,13 +1015,15 @@ export default function EntryFormModal({
                       type="text"
                       dir="auto"
                       value={item.meaning}
-                      onChange={(e) =>
-                        setPrepositionUsages((prev) =>
-                          prev.map((u, i) =>
-                            i === idx ? { ...u, meaning: e.target.value } : u
-                          )
-                        )
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateActiveSense((s) => ({
+                          ...s,
+                          prepositionUsages: s.prepositionUsages.map((u, i) =>
+                            i === idx ? { ...u, meaning: val } : u
+                          ),
+                        }));
+                      }}
                       placeholder={t('formPrepMeaningPlaceholder')}
                       className={`flex-1 px-2.5 py-1.5 border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none bg-[var(--bg-app)] ${
                         isPredominantlyArabic(item.meaning) ? 'font-arabic-ui text-sm' : 'text-xs'
@@ -824,7 +1032,10 @@ export default function EntryFormModal({
                     <button
                       type="button"
                       onClick={() =>
-                        setPrepositionUsages((prev) => prev.filter((_, i) => i !== idx))
+                        updateActiveSense((s) => ({
+                          ...s,
+                          prepositionUsages: s.prepositionUsages.filter((_, i) => i !== idx),
+                        }))
                       }
                       className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--signal-red)]"
                       title={t('formRemoveRowTitle')}
@@ -845,8 +1056,11 @@ export default function EntryFormModal({
               <input
                 type="text"
                 dir="rtl"
-                value={synonymsInput}
-                onChange={(e) => setSynonymsInput(e.target.value)}
+                value={activeSense.synonymsInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, synonymsInput: val }));
+                }}
                 placeholder="دَوَّنَ، سَطَّرَ"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -858,8 +1072,11 @@ export default function EntryFormModal({
               <input
                 type="text"
                 dir="rtl"
-                value={antonymsInput}
-                onChange={(e) => setAntonymsInput(e.target.value)}
+                value={activeSense.antonymsInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateActiveSense((s) => ({ ...s, antonymsInput: val }));
+                }}
                 placeholder="مَحَا، أَزَالَ"
                 className="w-full px-2.5 py-1.5 font-arabic text-base border border-[var(--border-subtle)] focus:border-[var(--border-strong)] focus:outline-none bg-[var(--bg-app)]"
               />
@@ -870,9 +1087,9 @@ export default function EntryFormModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
-                  {t('formContextsHeading', { count: contexts.length })}
+                  {t('formContextsHeading', { count: activeSense.contexts.length })}
                 </span>
-                {contexts.length > 0 && (
+                {activeSense.contexts.length > 0 && (
                   <span className="hidden sm:inline font-mono-swiss text-[10px] text-[var(--text-secondary)]">
                     · {t('formContextsSavedNote')}
                   </span>
@@ -976,13 +1193,18 @@ export default function EntryFormModal({
               </div>
             )}
 
-            {contexts.length > 0 && (
+            {activeSense.contexts.length > 0 && (
               <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
-                {contexts.map((ctx) => {
+                {activeSense.contexts.map((ctx) => {
                   const cleanSource = ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim();
                   const hasLink = isRealArticleUrl(ctx.url);
                   const markedHref = hasLink
-                    ? buildMarkedSourceUrl(ctx.url!, ctx.sentence, word, forms)
+                    ? buildMarkedSourceUrl(
+                        ctx.url!,
+                        ctx.sentence,
+                        activeSense.vocalizedWord || word,
+                        activeSense.forms
+                      )
                     : '';
                   return (
                     <div
@@ -1026,7 +1248,12 @@ export default function EntryFormModal({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setContexts((prev) => prev.filter((c) => c.id !== ctx.id))}
+                        onClick={() =>
+                          updateActiveSense((s) => ({
+                            ...s,
+                            contexts: s.contexts.filter((c) => c.id !== ctx.id),
+                          }))
+                        }
                         className="p-1 text-[var(--text-secondary)] hover:text-[var(--signal-red)] shrink-0"
                         title={t('formRemoveContextTitle')}
                       >

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   ExternalLink,
   Link2,
@@ -13,16 +15,16 @@ import {
   X,
 } from 'lucide-react';
 import { enrichWordWithAI, hasArticleReaderBackend } from '../services/aiPressService';
-import type { PressContext, PressSource, WordEntry } from '../types/kelimat';
+import type { PressContext, PressSource, WordEntry, WordSense } from '../types/kelimat';
 import {
   buildMarkedSourceUrl,
+  formatMeaningsForStorage,
   generateId,
   highlightArabicSentence,
   isRealArticleUrl,
-  parseMeanings,
   stripHarakat,
 } from '../utils/arabic';
-import { isPredominantlyArabic } from '../utils/normalizeEntry';
+import { getEntrySenses, isPredominantlyArabic } from '../utils/normalizeEntry';
 import { getSRSStatusLabel } from '../utils/srs';
 import { useI18n } from '../i18n/I18nContext';
 import ArticleReaderModal from './ArticleReaderModal';
@@ -55,7 +57,67 @@ export default function DetailIndexCardModal({
   onOpenLightbox,
   showToast,
 }: DetailIndexCardModalProps) {
-  const { t, tTag, lang } = useI18n();
+  const { t, tTag, lang, isRTL } = useI18n();
+  const senses = getEntrySenses(entry);
+  const isMultiSense = senses.length >= 2;
+  const [activeSenseIdx, setActiveSenseIdx] = useState(0);
+  const safeSenseIdx = Math.min(activeSenseIdx, Math.max(0, senses.length - 1));
+  const activeSense: WordSense = senses[safeSenseIdx] || senses[0];
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    setActiveSenseIdx(0);
+  }, [entry.id]);
+
+  // Keyboard arrow navigation between Ecnâs sense cards
+  useEffect(() => {
+    if (senses.length < 2) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'ArrowRight') {
+        setActiveSenseIdx((i) => (isRTL ? Math.max(0, i - 1) : Math.min(senses.length - 1, i + 1)));
+      } else if (e.key === 'ArrowLeft') {
+        setActiveSenseIdx((i) => (isRTL ? Math.min(senses.length - 1, i + 1) : Math.max(0, i - 1)));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [senses.length, isRTL]);
+
+  const handleSwipeStart = (e: React.TouchEvent) => {
+    if (senses.length < 2 || e.touches.length !== 1) return;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleSwipeEnd = (e: React.TouchEvent) => {
+    if (senses.length < 2 || !touchStartRef.current || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+    if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+    const swipedForward = isRTL ? dx > 0 : dx < 0;
+    if (swipedForward) {
+      setActiveSenseIdx((i) => Math.min(senses.length - 1, i + 1));
+    } else {
+      setActiveSenseIdx((i) => Math.max(0, i - 1));
+    }
+  };
+
+  const updateSenseContexts = async (nextContexts: PressContext[]) => {
+    if (!isMultiSense) {
+      await onUpdateEntry({ ...entry, contexts: nextContexts });
+      return;
+    }
+    const nextSenses = senses.map((s, idx) =>
+      idx === safeSenseIdx ? { ...s, contexts: nextContexts } : s
+    );
+    await onUpdateEntry({
+      ...entry,
+      senses: nextSenses,
+      contexts: nextSenses[0]?.contexts || [],
+    });
+  };
   const [showAddCtx, setShowAddCtx] = useState(false);
   const [ctxSentence, setCtxSentence] = useState('');
   const [ctxSource, setCtxSource] = useState("Şarku'l-Evsat");
@@ -73,13 +135,25 @@ export default function DetailIndexCardModal({
     setAiIsWarning(false);
     try {
       const selectedCardTags = entry.typeTags || [];
+      const effectiveTags =
+        !onlyContexts && isMultiSense && !selectedCardTags.includes('Ecnâs')
+          ? [...selectedCardTags, 'Ecnâs']
+          : selectedCardTags;
+
+      const targetWordForAI = onlyContexts
+        ? activeSense.vocalizedWord || entry.word
+        : entry.word;
+      const targetMeaningForAI = onlyContexts ? activeSense.meaning : entry.meaning;
+      const targetFormsForAI = onlyContexts
+        ? activeSense.morphology?.forms || entry.morphology?.forms || ''
+        : '';
 
       const res = await enrichWordWithAI({
-        word: entry.word,
-        meaning: entry.meaning,
-        forms: onlyContexts ? entry.morphology?.forms || '' : '',
-        typeTags: selectedCardTags,
-        preferredTags: selectedCardTags,
+        word: targetWordForAI,
+        meaning: targetMeaningForAI,
+        forms: targetFormsForAI,
+        typeTags: effectiveTags,
+        preferredTags: effectiveTags,
         domains: pressSources.map((s) => s.domain),
         onlyContexts,
         forceRefresh: true,
@@ -87,8 +161,9 @@ export default function DetailIndexCardModal({
       });
 
       const isFullAI = res.mode === 'gemini-grounded';
+      const activeExistingCtxs = activeSense.contexts || [];
       const existingKeys = new Set(
-        (entry.contexts || []).map((c) => stripHarakat(c.sentence).slice(0, 36))
+        activeExistingCtxs.map((c) => stripHarakat(c.sentence).slice(0, 36))
       );
       const freshContexts: PressContext[] = (res.data.contexts || [])
         .filter((c) => !existingKeys.has(stripHarakat(c.sentence).slice(0, 36)))
@@ -102,80 +177,110 @@ export default function DetailIndexCardModal({
           note: c.note || '',
         }));
 
-      const incomingWord = !onlyContexts && res.data.canonicalWord ? res.data.canonicalWord.trim() : '';
-      const entryIsMultiWord = entry.word.trim().split(/\s+/).length >= 2;
-      const canonicalWord =
-        incomingWord && (!entryIsMultiWord || incomingWord.split(/\s+/).length >= 2)
-          ? incomingWord
-          : entry.word;
+      if (onlyContexts) {
+        await updateSenseContexts([...freshContexts, ...activeExistingCtxs]);
+      } else if (isFullAI && Array.isArray(res.data.senses) && res.data.senses.length >= 2) {
+        const nextSenses = res.data.senses;
+        const primary = nextSenses[0];
+        const nextTags = Array.isArray(res.data.typeTags)
+          ? [...res.data.typeTags]
+          : [...(entry.typeTags || [])];
+        if (!nextTags.includes('Ecnâs')) nextTags.push('Ecnâs');
+        const canonicalWord = res.data.canonicalWord?.trim() || entry.word;
+        await onUpdateEntry({
+          ...entry,
+          word: canonicalWord,
+          wordPlain: stripHarakat(canonicalWord),
+          meaning: formatMeaningsForStorage(nextSenses.map((s) => s.meaning)),
+          nuance: primary.nuance || '',
+          typeTags: nextTags,
+          domainTags: [],
+          morphology: primary.morphology || { root: '', forms: '', preposition: '' },
+          prepositionUsages: primary.prepositionUsages || [],
+          synonyms: primary.synonyms || [],
+          antonyms: primary.antonyms || [],
+          contexts: primary.contexts || [],
+          senses: nextSenses,
+        });
+        setActiveSenseIdx(0);
+      } else {
+        const incomingWord = res.data.canonicalWord ? res.data.canonicalWord.trim() : '';
+        const entryIsMultiWord = entry.word.trim().split(/\s+/).length >= 2;
+        const canonicalWord =
+          incomingWord && (!entryIsMultiWord || incomingWord.split(/\s+/).length >= 2)
+            ? incomingWord
+            : entry.word;
 
-      const updatedEntry: WordEntry = {
-        ...entry,
-        word: canonicalWord,
-        wordPlain: stripHarakat(canonicalWord),
-        contexts: [...freshContexts, ...(entry.contexts || [])],
-        ...(onlyContexts
-          ? {}
-          : isFullAI
-          ? {
-              // Full Gemini tashih: refresh Arabic definition(s), tags, root, forms, prepositions, synonyms, antonyms
-              meaning: res.data.meaning || entry.meaning || '',
-              typeTags: Array.isArray(res.data.typeTags) ? res.data.typeTags : entry.typeTags || [],
-              domainTags: [],
-              nuance: res.data.nuance !== undefined ? res.data.nuance || '' : entry.nuance || '',
-              morphology: {
-                root: res.data.morphology?.root ?? '',
-                forms: res.data.morphology?.forms ?? '',
-                preposition: res.data.morphology?.preposition ?? '',
-              },
-              prepositionUsages: Array.isArray(res.data.prepositionUsages)
-                ? res.data.prepositionUsages
-                : [],
-              synonyms: Array.isArray(res.data.synonyms) ? res.data.synonyms : [],
-              antonyms: Array.isArray(res.data.antonyms) ? res.data.antonyms : [],
-            }
-          : {
-              typeTags:
-                entry.typeTags && entry.typeTags.length > 0
-                  ? entry.typeTags
-                  : Array.isArray(res.data.typeTags)
-                  ? res.data.typeTags
-                  : [],
-              domainTags: [],
-              nuance: entry.nuance || res.data.nuance || '',
-              morphology: {
-                root: res.data.morphology?.root || entry.morphology?.root || '',
-                forms: res.data.morphology?.forms || entry.morphology?.forms || '',
-                preposition:
-                  res.data.morphology?.preposition || entry.morphology?.preposition || '',
-              },
-              prepositionUsages:
-                res.data.prepositionUsages && res.data.prepositionUsages.length > 0
+        const updatedEntry: WordEntry = {
+          ...entry,
+          word: canonicalWord,
+          wordPlain: stripHarakat(canonicalWord),
+          contexts: [...freshContexts, ...(entry.contexts || [])],
+          ...(isFullAI
+            ? {
+                meaning: res.data.meaning || entry.meaning || '',
+                typeTags: Array.isArray(res.data.typeTags) ? res.data.typeTags : entry.typeTags || [],
+                domainTags: [],
+                nuance: res.data.nuance !== undefined ? res.data.nuance || '' : entry.nuance || '',
+                morphology: {
+                  root: res.data.morphology?.root ?? '',
+                  forms: res.data.morphology?.forms ?? '',
+                  preposition: res.data.morphology?.preposition ?? '',
+                },
+                prepositionUsages: Array.isArray(res.data.prepositionUsages)
                   ? res.data.prepositionUsages
-                  : entry.prepositionUsages || [],
-              synonyms:
-                entry.synonyms && entry.synonyms.length > 0
-                  ? entry.synonyms
-                  : res.data.synonyms || [],
-              antonyms:
-                entry.antonyms && entry.antonyms.length > 0
-                  ? entry.antonyms
-                  : res.data.antonyms || [],
-            }),
-      };
+                  : [],
+                synonyms: Array.isArray(res.data.synonyms) ? res.data.synonyms : [],
+                antonyms: Array.isArray(res.data.antonyms) ? res.data.antonyms : [],
+                senses: undefined,
+              }
+            : {
+                typeTags:
+                  entry.typeTags && entry.typeTags.length > 0
+                    ? entry.typeTags
+                    : Array.isArray(res.data.typeTags)
+                    ? res.data.typeTags
+                    : [],
+                domainTags: [],
+                nuance: entry.nuance || res.data.nuance || '',
+                morphology: {
+                  root: res.data.morphology?.root || entry.morphology?.root || '',
+                  forms: res.data.morphology?.forms || entry.morphology?.forms || '',
+                  preposition:
+                    res.data.morphology?.preposition || entry.morphology?.preposition || '',
+                },
+                prepositionUsages:
+                  res.data.prepositionUsages && res.data.prepositionUsages.length > 0
+                    ? res.data.prepositionUsages
+                    : entry.prepositionUsages || [],
+                synonyms:
+                  entry.synonyms && entry.synonyms.length > 0
+                    ? entry.synonyms
+                    : res.data.synonyms || [],
+                antonyms:
+                  entry.antonyms && entry.antonyms.length > 0
+                    ? entry.antonyms
+                    : res.data.antonyms || [],
+              }),
+        };
+        await onUpdateEntry(updatedEntry);
+      }
 
-      await onUpdateEntry(updatedEntry);
+      const addedCount =
+        !onlyContexts && Array.isArray(res.data.senses) && res.data.senses.length >= 2
+          ? res.data.senses.reduce((acc, s) => acc + (s.contexts?.length || 0), 0)
+          : freshContexts.length;
       const fellBackWithoutAI = res.mode !== 'gemini-grounded';
       if (res.warning) {
         setAiInfo(res.warning);
-        setAiIsWarning(fellBackWithoutAI || freshContexts.length === 0);
+        setAiIsWarning(fellBackWithoutAI || addedCount === 0);
       }
 
-      if (freshContexts.length > 0) {
+      if (addedCount > 0) {
         showToast(
           !onlyContexts
-            ? t('detailToastFreshAndUpdated', { count: freshContexts.length })
-            : t('detailToastFreshContexts', { count: freshContexts.length })
+            ? t('detailToastFreshAndUpdated', { count: addedCount })
+            : t('detailToastFreshContexts', { count: addedCount })
         );
       } else if (fellBackWithoutAI) {
         showToast(res.warning || t('detailToastNeedKey'));
@@ -209,10 +314,7 @@ export default function DetailIndexCardModal({
       note: ctxNote.trim(),
     };
 
-    await onUpdateEntry({
-      ...entry,
-      contexts: [newCtx, ...(entry.contexts || [])],
-    });
+    await updateSenseContexts([newCtx, ...(activeSense.contexts || [])]);
 
     setCtxSentence('');
     setCtxNote('');
@@ -222,14 +324,20 @@ export default function DetailIndexCardModal({
   };
 
   const handleDeleteContext = async (ctxId: string) => {
-    await onUpdateEntry({
-      ...entry,
-      contexts: (entry.contexts || []).filter((c) => c.id !== ctxId),
-    });
+    await updateSenseContexts((activeSense.contexts || []).filter((c) => c.id !== ctxId));
     showToast(t('detailToastContextDeleted'));
   };
 
-  const allTags = entry.typeTags || [];
+  const activeWordDisplay = activeSense.vocalizedWord || entry.word;
+  const activeTags =
+    isMultiSense && activeSense.typeTags && activeSense.typeTags.length > 0
+      ? Array.from(new Set(['Ecnâs', ...activeSense.typeTags]))
+      : entry.typeTags || [];
+  const activeMorph = activeSense.morphology || entry.morphology;
+  const activePrepUsages = activeSense.prepositionUsages || [];
+  const activeSynonyms = activeSense.synonyms || [];
+  const activeAntonyms = activeSense.antonyms || [];
+  const activeContexts = activeSense.contexts || [];
 
   return (
     <div
@@ -316,16 +424,87 @@ export default function DetailIndexCardModal({
           </div>
         </div>
 
-        {/* SCROLLABLE BODY (includes monumental headword plate so landscape viewports scroll smoothly) */}
-        <div className="overflow-y-auto overscroll-contain pb-safe px-safe flex-1 divide-y divide-[var(--border-strong)]">
+        {/* MULTI-SENSE (ECNÂS) SWIPABLE CARD SWITCHER */}
+        {isMultiSense && (
+          <div className="border-b border-[var(--border-strong)] bg-[var(--bg-surface)] shrink-0 px-safe">
+            <div className="px-3 sm:px-6 py-2 flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeSenseIdx === 0}
+                onClick={() => setActiveSenseIdx((i) => Math.max(0, i - 1))}
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                aria-label="Previous sense"
+              >
+                <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+              </button>
+
+              <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0">
+                {senses.map((s, idx) => {
+                  const active = idx === safeSenseIdx;
+                  const shortText = s.meaning.slice(0, 22);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setActiveSenseIdx(idx)}
+                      className={`h-8 px-2.5 text-xs font-medium border shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white font-semibold'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <span className="font-mono-swiss text-[10px] opacity-85">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span
+                        dir="auto"
+                        className={`max-w-[120px] truncate ${
+                          isPredominantlyArabic(shortText) ? 'font-arabic-ui text-xs' : 'text-[11px]'
+                        }`}
+                      >
+                        {shortText}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="hidden sm:inline font-mono-swiss text-[10px] text-[var(--text-muted)] shrink-0">
+                {safeSenseIdx + 1}/{senses.length} · {t('formSenseSwipeHint')}
+              </span>
+
+              <button
+                type="button"
+                disabled={safeSenseIdx >= senses.length - 1}
+                onClick={() => setActiveSenseIdx((i) => Math.min(senses.length - 1, i + 1))}
+                className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                aria-label="Next sense"
+              >
+                <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* SCROLLABLE BODY (supports horizontal swipe between Ecnâs sense cards!) */}
+        <div
+          onTouchStart={handleSwipeStart}
+          onTouchEnd={handleSwipeEnd}
+          className="overflow-y-auto overscroll-contain pb-safe px-safe flex-1 divide-y divide-[var(--border-strong)]"
+        >
           {/* CELL 1: MONUMENTAL LEXICON HEADER PLATE */}
           <div className="px-4 sm:px-7 py-4 sm:py-5 [@media(max-height:520px)]:py-3 bg-[var(--bg-elevated)] flex flex-col gap-3">
             <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
               <div className="flex flex-wrap items-center gap-1.5">
+                {isMultiSense && (
+                  <span className="font-mono-swiss text-[10px] font-bold px-2 py-0.5 bg-[var(--accent)] text-white">
+                    {String(safeSenseIdx + 1).padStart(2, '0')} / {String(senses.length).padStart(2, '0')}
+                  </span>
+                )}
                 {(entry.audioBlob || entry.audioUrl) && (
                   <AudioPlayer blob={entry.audioBlob} src={entry.audioUrl} />
                 )}
-                {allTags.map((tag) => (
+                {activeTags.map((tag) => (
                   <span
                     key={tag}
                     className="text-xs px-2.5 py-0.5 border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] font-medium"
@@ -338,7 +517,7 @@ export default function DetailIndexCardModal({
                 dir="rtl"
                 className="font-arabic text-3xl sm:text-[44px] [@media(max-height:520px)]:text-3xl font-bold text-[var(--text-primary)] ms-auto leading-[1.55] break-words max-w-full"
               >
-                {entry.word}
+                {activeWordDisplay}
               </h2>
             </div>
 
@@ -363,35 +542,7 @@ export default function DetailIndexCardModal({
                   {t('detailMeaningLabel')}
                 </div>
                 {(() => {
-                  const meaningList = parseMeanings(entry.meaning);
-                  if (meaningList.length > 1) {
-                    return (
-                      <ol className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-app)]">
-                        {meaningList.map((m, idx) => {
-                          const isAr = isPredominantlyArabic(m);
-                          return (
-                            <li
-                              key={idx}
-                              className="px-3 py-2 flex items-baseline gap-2.5"
-                            >
-                              <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
-                                {String(idx + 1).padStart(2, '0')}
-                              </span>
-                              <span
-                                dir="auto"
-                                className={`flex-1 font-semibold text-[var(--text-primary)] ${
-                                  isAr ? 'font-arabic text-lg leading-relaxed' : 'text-[15px] leading-snug'
-                                }`}
-                              >
-                                {m}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    );
-                  }
-                  const singleText = meaningList[0] || entry.meaning;
+                  const singleText = activeSense.meaning || entry.meaning;
                   const isAr = isPredominantlyArabic(singleText);
                   return (
                     <div
@@ -404,33 +555,31 @@ export default function DetailIndexCardModal({
                     </div>
                   );
                 })()}
-                {entry.nuance && (
+                {activeSense.nuance && (
                   <p
                     dir="auto"
                     className={`mt-2 text-[var(--text-secondary)] leading-relaxed ${
-                      isPredominantlyArabic(entry.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
+                      isPredominantlyArabic(activeSense.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
                     }`}
                   >
-                    {entry.nuance}
+                    {activeSense.nuance}
                   </p>
                 )}
               </div>
 
-              {(entry.morphology?.root ||
-                entry.morphology?.forms ||
-                entry.morphology?.preposition) && (
+              {(activeMorph?.root || activeMorph?.forms || activeMorph?.preposition) && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-3 text-xs">
-                  {entry.morphology?.root && (
+                  {activeMorph?.root && (
                     <div>
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
                         {t('formRootLabel')}
                       </span>
                       <span dir="rtl" className="font-arabic text-base font-medium">
-                        {entry.morphology.root}
+                        {activeMorph.root}
                       </span>
                     </div>
                   )}
-                  {entry.morphology?.preposition && (
+                  {activeMorph?.preposition && (
                     <div>
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
                         {t('formPrepLabel')}
@@ -439,30 +588,30 @@ export default function DetailIndexCardModal({
                         dir="rtl"
                         className="font-arabic text-base font-medium text-[var(--accent-text)]"
                       >
-                        {entry.morphology.preposition}
+                        {activeMorph.preposition}
                       </span>
                     </div>
                   )}
-                  {entry.morphology?.forms && (
+                  {activeMorph?.forms && (
                     <div className="col-span-2">
                       <span className="font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)] block">
                         {t('formFormsLabel')}
                       </span>
                       <span dir="rtl" className="font-arabic text-base font-medium">
-                        {entry.morphology.forms}
+                        {activeMorph.forms}
                       </span>
                     </div>
                   )}
                 </div>
               )}
 
-              {entry.prepositionUsages && entry.prepositionUsages.length > 0 && (
+              {activePrepUsages.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
                     {t('detailPrepUsagesHeading')}
                   </div>
                   <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)]">
-                    {entry.prepositionUsages.map((u, idx) => (
+                    {activePrepUsages.map((u, idx) => (
                       <div
                         key={idx}
                         className="px-3 py-2 bg-[var(--bg-surface)] flex items-baseline justify-between gap-3"
@@ -494,9 +643,9 @@ export default function DetailIndexCardModal({
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
                   {t('detailSynonymsHeading')}
                 </div>
-                {entry.synonyms && entry.synonyms.length > 0 ? (
+                {activeSynonyms.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
-                    {entry.synonyms.map((syn, idx) => {
+                    {activeSynonyms.map((syn, idx) => {
                       const linked = findEntryByArabic(syn);
                       if (linked && linked.id !== entry.id) {
                         return (
@@ -531,9 +680,9 @@ export default function DetailIndexCardModal({
                 <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--text-secondary)] mb-2">
                   {t('detailAntonymsHeading')}
                 </div>
-                {entry.antonyms && entry.antonyms.length > 0 ? (
+                {activeAntonyms.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 justify-end" dir="rtl">
-                    {entry.antonyms.map((ant, idx) => {
+                    {activeAntonyms.map((ant, idx) => {
                       const linked = findEntryByArabic(ant);
                       if (linked && linked.id !== entry.id) {
                         return (
@@ -603,7 +752,7 @@ export default function DetailIndexCardModal({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="font-mono-swiss text-xs font-semibold uppercase tracking-widest text-[var(--text-primary)] flex items-center gap-2">
                 <Newspaper className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
-                {t('detailContextsHeading', { count: (entry.contexts || []).length })}
+                {t('detailContextsHeading', { count: activeContexts.length })}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -703,17 +852,17 @@ export default function DetailIndexCardModal({
               </form>
             )}
 
-            {!entry.contexts || entry.contexts.length === 0 ? (
+            {activeContexts.length === 0 ? (
               <div className="py-6 text-center border border-[var(--border-subtle)] font-mono-swiss text-xs text-[var(--text-secondary)]">
                 {t('detailNoContexts')}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-                {entry.contexts.map((ctx) => {
+                {activeContexts.map((ctx) => {
                   const segments = highlightArabicSentence(
                     ctx.sentence,
-                    entry.word,
-                    entry.morphology?.forms || ''
+                    activeWordDisplay,
+                    activeMorph?.forms || ''
                   );
                   const cleanSourceName = ctx.source.replace(/\s*\(YZ\)\s*/g, '').trim();
                   const hasSourceLink = isRealArticleUrl(ctx.url);
@@ -721,8 +870,8 @@ export default function DetailIndexCardModal({
                     ? buildMarkedSourceUrl(
                         ctx.url!,
                         ctx.sentence,
-                        entry.word,
-                        entry.morphology?.forms || ''
+                        activeWordDisplay,
+                        activeMorph?.forms || ''
                       )
                     : '';
                   return (

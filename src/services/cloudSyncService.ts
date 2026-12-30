@@ -1,6 +1,6 @@
 import type { PressSource, WordEntry } from '../types/kelimat';
 import { getTodayDateKey, stripHarakat } from '../utils/arabic';
-import { normalizeTypeTags, sanitizeEntryContexts } from '../utils/normalizeEntry';
+import { normalizeTypeTags, sanitizeEntryContexts, sanitizeWordSenses } from '../utils/normalizeEntry';
 import { normalizeSRS } from '../utils/srs';
 import { getSupabaseClient } from './supabaseClient';
 
@@ -88,6 +88,8 @@ function rowToWordEntry(
     ? signedUrlMap.get(row.image_path) || row.image_url || undefined
     : row.image_url || undefined;
 
+  const resolvedSenses = sanitizeWordSenses(morph.__senses);
+
   return {
     id: row.id,
     word: row.word,
@@ -107,6 +109,7 @@ function rowToWordEntry(
     synonyms: Array.isArray(row.synonyms) ? row.synonyms.map(String) : [],
     antonyms: Array.isArray(row.antonyms) ? row.antonyms.map(String) : [],
     contexts: sanitizeEntryContexts(row.contexts),
+    senses: resolvedSenses,
     youtubeClips: Array.isArray(row.youtube_clips) ? row.youtube_clips : [],
     audioUrl: resolvedAudioUrl,
     audioPath: row.audio_path || undefined,
@@ -122,6 +125,22 @@ function entryToRow(userId: string, entry: WordEntry): EntryRow {
   const safeCreatedAt =
     Number.isFinite(createdAtNum) && createdAtNum > 0 ? Math.floor(createdAtNum) : Date.now();
 
+  const cleanSenses = sanitizeWordSenses(entry.senses);
+  const baseMorph = entry.morphology || { root: '', forms: '', preposition: '' };
+  const storedMorph =
+    cleanSenses && cleanSenses.length > 0
+      ? {
+          root: baseMorph.root || '',
+          forms: baseMorph.forms || '',
+          preposition: baseMorph.preposition || '',
+          __senses: cleanSenses,
+        }
+      : {
+          root: baseMorph.root || '',
+          forms: baseMorph.forms || '',
+          preposition: baseMorph.preposition || '',
+        };
+
   return {
     id: entry.id,
     user_id: userId,
@@ -132,7 +151,7 @@ function entryToRow(userId: string, entry: WordEntry): EntryRow {
     date_key: entry.dateKey || getTodayDateKey(),
     created_at: safeCreatedAt,
     type_tags: Array.isArray(entry.typeTags) ? entry.typeTags : [],
-    morphology: entry.morphology || { root: '', forms: '', preposition: '' },
+    morphology: storedMorph,
     preposition_usages: Array.isArray(entry.prepositionUsages) ? entry.prepositionUsages : [],
     synonyms: Array.isArray(entry.synonyms) ? entry.synonyms : [],
     antonyms: Array.isArray(entry.antonyms) ? entry.antonyms : [],
