@@ -804,7 +804,7 @@ export default function EntryFormModal({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block font-mono-swiss text-[10px] uppercase text-[var(--text-secondary)]">
-                {t('formMeaningLabel')} {getSavedGeminiKey() ? t('formMeaningAutoHint') : '*'}
+                {t('formMeaningLabel')}
               </label>
               <button
                 type="button"
