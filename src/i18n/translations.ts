@@ -319,6 +319,8 @@ export const TRANSLATIONS = {
     reviewToggleAudio: 'Ses',
     reviewToggleImage: 'Görsel',
     reviewToggleContexts: 'Siyak Sibak ({count})',
+    reviewOpenCard: 'Kartı Aç',
+    reviewPrepLabel: 'HARF-İ CER:',
     detailPrevSense: 'Önceki',
     detailNextSense: 'Sonraki',
 
@@ -800,6 +802,8 @@ export const TRANSLATIONS = {
     reviewToggleAudio: 'Audio',
     reviewToggleImage: 'Image',
     reviewToggleContexts: 'Contexts ({count})',
+    reviewOpenCard: 'Open Card',
+    reviewPrepLabel: 'PREP:',
     detailPrevSense: 'Prev',
     detailNextSense: 'Next',
 
@@ -1274,6 +1278,8 @@ export const TRANSLATIONS = {
     reviewToggleAudio: 'الصوت',
     reviewToggleImage: 'الصورة',
     reviewToggleContexts: 'الشواهد ({count})',
+    reviewOpenCard: 'فتح البطاقة',
+    reviewPrepLabel: 'حرف الجر:',
     detailPrevSense: 'السابق',
     detailNextSense: 'التالي',
 

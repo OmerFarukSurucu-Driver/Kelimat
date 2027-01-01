@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kelimat-shell-v20';
+const CACHE_NAME = 'kelimat-shell-v21';
 const APP_SHELL = [
   './',
   './index.html',

@@ -3,7 +3,10 @@ import {
   ArrowRightLeft,
   Bell,
   BellOff,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  ExternalLink,
   Eye,
   Image as ImageIcon,
   Newspaper,
@@ -13,7 +16,7 @@ import {
 import { TYPE_TAGS } from '../constants/kelimat';
 import type { DueStats, SRSRating, WordEntry } from '../types/kelimat';
 import { highlightArabicSentence, maskArabicSentence, parseMeanings } from '../utils/arabic';
-import { isPredominantlyArabic } from '../utils/normalizeEntry';
+import { getEntrySenses, isPredominantlyArabic } from '../utils/normalizeEntry';
 import {
   SRS_LEARN_AHEAD_MS,
   calculateNextSRS,
@@ -33,6 +36,7 @@ interface SpacedReviewViewProps {
   onToggleReminder: () => Promise<void> | void;
   onUpdateEntry: (entry: WordEntry) => Promise<void>;
   onOpenLightbox: (media: Blob | string) => void;
+  onOpenDetailCard?: (entryId: string) => void;
 }
 
 interface UndoRecord {
@@ -119,6 +123,7 @@ export default function SpacedReviewView({
   onToggleReminder,
   onUpdateEntry,
   onOpenLightbox,
+  onOpenDetailCard,
 }: SpacedReviewViewProps) {
   const { t, tTag, lang } = useI18n();
   const [scope, setScope] = useState<'due' | 'tag' | 'last7'>('due');
@@ -152,6 +157,7 @@ export default function SpacedReviewView({
   const [showAnsAudio, setShowAnsAudio] = useState(false);
   const [showAnsImage, setShowAnsImage] = useState(false);
   const [showAnsContexts, setShowAnsContexts] = useState(false);
+  const [activeSenseIdx, setActiveSenseIdx] = useState(0);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
   const [undoStack, setUndoStack] = useState<UndoRecord[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -192,18 +198,20 @@ export default function SpacedReviewView({
 
       learningList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
       reviewList.sort((a, b) => a.srs.nextReview - b.srs.nextReview);
-      // Oldest added new cards first, capped by today's remaining quota
-      newList.sort((a, b) => a.createdAt - b.createdAt);
+      // Newest added cards first so user's freshly created & enriched entries appear immediately
+      newList.sort((a, b) => b.createdAt - a.createdAt);
       const allowedNew = newList.slice(0, dueStats.newCount);
 
       pool = [...learningList, ...reviewList, ...allowedNew];
     } else if (scope === 'tag') {
       pool = entries
         .filter((e) => (e.typeTags || []).includes(scopeTag))
+        .sort((a, b) => b.createdAt - a.createdAt)
         .map((e) => ({ ...e, srs: normalizeSRS(e.srs) }));
     } else if (scope === 'last7') {
       pool = entries
         .filter((e) => e.createdAt >= sevenDaysAgo)
+        .sort((a, b) => b.createdAt - a.createdAt)
         .map((e) => ({ ...e, srs: normalizeSRS(e.srs) }));
     }
 
@@ -221,14 +229,26 @@ export default function SpacedReviewView({
     [sessionCards, nowTick, sessionIsCustomCram]
   );
 
-  const currentCard = activePick?.card ?? null;
+  // Always calibrate the active review card with the latest live entry from `entries`
+  // (keeping the active session's SRS state) so edits, images, audio, contexts & synonyms stay 100% in sync!
+  const currentCard = useMemo(() => {
+    const picked = activePick?.card ?? null;
+    if (!picked) return null;
+    const live = entries.find((e) => e.id === picked.id);
+    if (!live) return picked;
+    return {
+      ...live,
+      srs: picked.srs,
+    };
+  }, [activePick, entries]);
   const isLearnAhead = activePick?.isLearnAhead ?? false;
 
-  // Always collapse answer media/context drawers when moving to a new card or flipping back
+  // Always collapse answer media/context drawers & reset sense index on new card or flip
   useEffect(() => {
     setShowAnsAudio(false);
     setShowAnsImage(false);
     setShowAnsContexts(false);
+    setActiveSenseIdx(0);
   }, [currentCard?.id, flipped]);
 
   // 3-bucket live remaining counters (New / Learning / Review)
@@ -576,13 +596,53 @@ export default function SpacedReviewView({
   const cardSrs = normalizeSRS(currentCard.srs);
   const currentBucket = getCardBucket(currentCard);
   const intervals = getPreviewIntervals(cardSrs, nowTick, lang);
+  const cardSenses = getEntrySenses(currentCard);
+  const isMultiSense = cardSenses.length >= 2;
+  const safeSenseIdx = Math.min(activeSenseIdx, Math.max(0, cardSenses.length - 1));
+  const activeSense = cardSenses[safeSenseIdx] || cardSenses[0];
+
+  const activeWord = activeSense?.vocalizedWord || currentCard.word;
+  const activeNuance = activeSense?.nuance || (!isMultiSense ? currentCard.nuance : '') || '';
+  const activeMorph = {
+    root: activeSense?.morphology?.root || currentCard.morphology?.root || '',
+    forms: activeSense?.morphology?.forms || (!isMultiSense ? currentCard.morphology?.forms || '' : ''),
+    preposition:
+      activeSense?.morphology?.preposition ||
+      (!isMultiSense ? currentCard.morphology?.preposition || '' : ''),
+  };
+  const activePrepUsages =
+    activeSense?.prepositionUsages && activeSense.prepositionUsages.length > 0
+      ? activeSense.prepositionUsages
+      : !isMultiSense
+      ? currentCard.prepositionUsages || []
+      : [];
+  const activeSynonyms =
+    activeSense?.synonyms && activeSense.synonyms.length > 0
+      ? activeSense.synonyms
+      : !isMultiSense
+      ? currentCard.synonyms || []
+      : [];
+  const activeAntonyms =
+    activeSense?.antonyms && activeSense.antonyms.length > 0
+      ? activeSense.antonyms
+      : !isMultiSense
+      ? currentCard.antonyms || []
+      : [];
+  const hasMorphOrLex = Boolean(
+    activeMorph.root ||
+      activeMorph.forms ||
+      (activeMorph.preposition && activePrepUsages.length === 0) ||
+      activeSynonyms.length > 0 ||
+      activeAntonyms.length > 0
+  );
+
   const hasAudio = Boolean(currentCard.audioBlob || currentCard.audioUrl);
   const hasImage = Boolean(currentCard.imageBlob || currentCard.imageUrl);
-  const answerContexts = (() => {
+  const allUniqueContexts = (() => {
     const seen = new Set<string>();
     const combined = [
       ...(currentCard.contexts || []),
-      ...(currentCard.senses || []).flatMap((s) => s.contexts || []),
+      ...cardSenses.flatMap((s) => s.contexts || []),
     ];
     return combined.filter((ctx) => {
       const key = (ctx.sentence || '').trim();
@@ -591,7 +651,11 @@ export default function SpacedReviewView({
       return true;
     });
   })();
-  const firstCtx = answerContexts[0];
+  const answerContexts =
+    isMultiSense && activeSense?.contexts && activeSense.contexts.length > 0
+      ? activeSense.contexts
+      : allUniqueContexts;
+  const firstCtx = allUniqueContexts[0];
   const hasAnyAttachment = hasAudio || hasImage || answerContexts.length > 0;
   const learnAheadMins = isLearnAhead
     ? Math.max(1, Math.ceil((cardSrs.nextReview - nowTick) / 60_000))
@@ -759,118 +823,167 @@ export default function SpacedReviewView({
         {flipped ? (
           <div>
             <div className="p-4 sm:p-8 bg-[var(--bg-surface)]/50 space-y-5">
+              {/* Multi-Sense (Ecnâs) Switcher inside Flipped Answer */}
+              {isMultiSense && (
+                <div className="flex items-center gap-1.5 pb-3 border-b border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    disabled={safeSenseIdx === 0}
+                    onClick={() => setActiveSenseIdx((i) => Math.max(0, i - 1))}
+                    className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                    aria-label={t('detailPrevSense')}
+                    title={t('detailPrevSense')}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                  </button>
+                  <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 touch-pan-x">
+                    {cardSenses.map((s, idx) => {
+                      const active = idx === safeSenseIdx;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setActiveSenseIdx(idx)}
+                          className={`h-8 px-2.5 text-xs font-medium border shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white font-semibold'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          <span className="font-mono-swiss text-[10px] font-bold">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span dir="rtl" className="font-arabic text-sm leading-none max-w-[90px] truncate">
+                            {s.vocalizedWord || currentCard.word}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="font-mono-swiss text-[10px] font-semibold text-[var(--text-secondary)] px-1 shrink-0">
+                    {safeSenseIdx + 1}/{cardSenses.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeSenseIdx >= cardSenses.length - 1}
+                    onClick={() => setActiveSenseIdx((i) => Math.min(cardSenses.length - 1, i + 1))}
+                    className="h-8 w-8 flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] disabled:opacity-35 shrink-0 transition-colors"
+                    aria-label={t('detailNextSense')}
+                    title={t('detailNextSense')}
+                  >
+                    <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                  </button>
+                </div>
+              )}
+
               <div className="text-center">
+                {isMultiSense && activeSense?.vocalizedWord && (
+                  <div
+                    dir="rtl"
+                    className="font-arabic text-2xl sm:text-3xl font-bold text-[var(--accent-text)] mb-1.5 leading-relaxed"
+                  >
+                    {activeSense.vocalizedWord}
+                  </div>
+                )}
                 {direction === 'ar-tr' ? (
                   (() => {
-                    const senses = parseMeanings(currentCard.meaning);
-                    if (senses.length > 1) {
-                      return (
-                        <ol className="max-w-lg mx-auto text-start divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                          {senses.map((s, idx) => (
-                            <li key={idx} className="px-3 py-2 flex items-baseline gap-2.5">
-                              <span className="font-mono-swiss text-[10px] font-semibold text-[var(--accent-text)] shrink-0">
-                                {String(idx + 1).padStart(2, '0')}
-                              </span>
-                              <span
-                                dir="auto"
-                                className={`flex-1 font-bold text-[var(--text-primary)] break-words ${
-                                  isPredominantlyArabic(s)
-                                    ? 'font-arabic text-lg sm:text-xl leading-relaxed'
-                                    : 'text-base sm:text-lg'
-                                }`}
-                              >
-                                {s}
-                              </span>
-                            </li>
-                          ))}
-                        </ol>
-                      );
-                    }
-                    const single = senses[0] || currentCard.meaning;
+                    const displayMeaning = activeSense?.meaning || currentCard.meaning;
                     return (
                       <div
                         dir="auto"
                         className={`font-bold text-[var(--text-primary)] break-words ${
-                          isPredominantlyArabic(single)
+                          isPredominantlyArabic(displayMeaning)
                             ? 'font-arabic text-xl sm:text-2xl leading-relaxed'
                             : 'text-lg sm:text-xl'
                         }`}
                       >
-                        {single}
+                        {displayMeaning}
                       </div>
                     );
                   })()
                 ) : (
                   <div dir="rtl" className="font-arabic text-3xl sm:text-4xl font-bold text-[var(--text-primary)] break-words leading-[1.55]">
-                    {currentCard.word}
+                    {activeWord}
                   </div>
                 )}
-                {currentCard.nuance && (
+                {activeNuance && (
                   <p
                     dir="auto"
                     className={`mt-2 text-[var(--text-secondary)] max-w-lg mx-auto leading-relaxed ${
-                      isPredominantlyArabic(currentCard.nuance) ? 'font-arabic-ui text-sm' : 'text-xs'
+                      isPredominantlyArabic(activeNuance) ? 'font-arabic-ui text-sm' : 'text-xs'
                     }`}
                   >
-                    {currentCard.nuance}
+                    {activeNuance}
                   </p>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border-subtle)] text-xs">
-                <div>
-                  {currentCard.morphology?.root && (
-                    <div>
-                      <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        {t('reviewRootLabel')}{' '}
-                      </span>
-                      <span dir="rtl" className="font-arabic text-base">
-                        {currentCard.morphology.root}
-                      </span>
-                    </div>
-                  )}
-                  {currentCard.morphology?.forms && (
-                    <div>
-                      <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        {t('reviewFormsLabel')}{' '}
-                      </span>
-                      <span dir="rtl" className="font-arabic text-base">
-                        {currentCard.morphology.forms}
-                      </span>
-                    </div>
-                  )}
+              {hasMorphOrLex && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border-subtle)] text-xs">
+                  <div className="space-y-1">
+                    {activeMorph.root && (
+                      <div>
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                          {t('reviewRootLabel')}{' '}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-base">
+                          {activeMorph.root}
+                        </span>
+                      </div>
+                    )}
+                    {activeMorph.forms && (
+                      <div>
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                          {t('reviewFormsLabel')}{' '}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-base">
+                          {activeMorph.forms}
+                        </span>
+                      </div>
+                    )}
+                    {activeMorph.preposition && activePrepUsages.length === 0 && (
+                      <div>
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                          {t('reviewPrepLabel')}{' '}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-base font-bold text-[var(--accent-text)]">
+                          {activeMorph.preposition}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="sm:text-end space-y-1">
+                    {activeSynonyms.length > 0 && (
+                      <div>
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                          ≈ المرادف:{' '}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-base">
+                          {activeSynonyms.join('، ')}
+                        </span>
+                      </div>
+                    )}
+                    {activeAntonyms.length > 0 && (
+                      <div>
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
+                          ≠ الضد:{' '}
+                        </span>
+                        <span dir="rtl" className="font-arabic text-base text-[var(--text-secondary)]">
+                          {activeAntonyms.join('، ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="sm:text-end space-y-1">
-                  {currentCard.synonyms?.length > 0 && (
-                    <div>
-                      <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        ≈ المرادف:{' '}
-                      </span>
-                      <span dir="rtl" className="font-arabic text-base">
-                        {currentCard.synonyms.join('، ')}
-                      </span>
-                    </div>
-                  )}
-                  {currentCard.antonyms?.length > 0 && (
-                    <div>
-                      <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)]">
-                        ≠ الضد:{' '}
-                      </span>
-                      <span dir="rtl" className="font-arabic text-base text-[var(--text-secondary)]">
-                        {currentCard.antonyms.join('، ')}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
+              )}
 
-              {currentCard.prepositionUsages && currentCard.prepositionUsages.length > 0 && (
+              {activePrepUsages.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
                   <div className="font-mono-swiss text-[10px] uppercase tracking-widest text-[var(--accent-text)] font-semibold">
                     {t('reviewPrepMeanings')}
                   </div>
                   <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                    {currentCard.prepositionUsages.map((u, idx) => (
+                    {activePrepUsages.map((u, idx) => (
                       <div key={idx} className="px-3 py-1.5 flex items-baseline justify-between gap-3">
                         <span
                           dir="auto"
@@ -892,7 +1005,7 @@ export default function SpacedReviewView({
                 </div>
               )}
 
-              {hasAnyAttachment && (
+              {(hasAnyAttachment || onOpenDetailCard) && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {hasAudio && (
@@ -903,7 +1016,7 @@ export default function SpacedReviewView({
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
                           showAnsAudio
                             ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
                         }`}
                       >
                         <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -918,7 +1031,7 @@ export default function SpacedReviewView({
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
                           showAnsImage
                             ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
                         }`}
                       >
                         <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -933,11 +1046,21 @@ export default function SpacedReviewView({
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border transition-colors ${
                           showAnsContexts
                             ? 'bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
                         }`}
                       >
                         <Newspaper className="w-3.5 h-3.5" aria-hidden="true" />
                         {t('reviewToggleContexts', { count: answerContexts.length })}
+                      </button>
+                    )}
+                    {onOpenDetailCard && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetailCard(currentCard.id)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono-swiss uppercase border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+                      >
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        {t('reviewOpenCard')}
                       </button>
                     )}
                   </div>
@@ -949,14 +1072,19 @@ export default function SpacedReviewView({
                   )}
 
                   {showAnsImage && hasImage && (
-                    <div className="flex justify-center pt-1">
+                    <div className="flex flex-col items-center gap-1.5 pt-1">
                       <BlobImage
                         blob={currentCard.imageBlob}
                         src={currentCard.imageUrl}
                         alt={currentCard.meaning}
                         onClick={() => onOpenLightbox((currentCard.imageBlob || currentCard.imageUrl)!)}
-                        className="h-40 max-w-xs object-cover border border-[var(--border-strong)] cursor-zoom-in"
+                        className="h-44 max-w-xs object-cover border border-[var(--border-strong)] cursor-zoom-in"
                       />
+                      {currentCard.imageCredit && (
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-muted)]">
+                          {currentCard.imageCredit}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -965,8 +1093,8 @@ export default function SpacedReviewView({
                       {answerContexts.map((ctx) => {
                         const segs = highlightArabicSentence(
                           ctx.sentence,
-                          currentCard.word,
-                          currentCard.morphology?.forms || ''
+                          activeWord,
+                          activeMorph.forms || ''
                         );
                         return (
                           <div

@@ -1573,6 +1573,7 @@ export default function App() {
             onToggleReminder={handleToggleReminder}
             onUpdateEntry={handleUpdateEntrySilent}
             onOpenLightbox={setLightboxBlob}
+            onOpenDetailCard={setDetailEntryId}
           />
         )}
         </div>
