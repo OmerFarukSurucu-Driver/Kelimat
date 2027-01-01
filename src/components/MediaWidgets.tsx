@@ -119,6 +119,7 @@ export const BlobImage = React.memo(function BlobImage({
       alt={alt || t('imageAltDefault')}
       loading="lazy"
       decoding="async"
+      referrerPolicy="no-referrer"
       onClick={onClick}
       className={className}
     />

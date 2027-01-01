@@ -649,6 +649,9 @@ export function buildUnifiedLexiconPrompt(params: {
   * "antonyms": ١–٢ أضداد مشكولة إن وجد ضد طبيعي لهذا المعنى، وإلا [].
   * "contexts": أدرج **جملة واحدة** واضحة، طبيعية، فصيحة ومشكولة (١٠–٢٠ كلمة) تُبرز هذا المعنى وحده بشكل قاطع ("source": "Fusha Kullanım" أو "Edebiyat Kitabı"، "url": ""، "category": من Basın/Siyaset/Ekonomi/Hukuk/Edebiyat/Akademik، "note": ملاحظة سياقية قصيرة بالفصحى). إذا كان عدد البطاقات ٢–٤ يمكنك وضع ١–٢ جملة لكل بطاقة.
 - اترك حقل "contexts" في المستوى الأعلى مصفوفة فارغة [] لتوفير المساحة لبطاقات "senses"، وضع في "canonicalWord" اللفظ الأشهر مشكولاً، وفي "typeTags" العلوية ["Ecnâs"] مع نوع البطاقة الأولى، وفي "domainTags": [].
+- **الصورة التلقائية للأسماء المحسوسة فقط ("concreteVisual"):**
+  * إذا كان المعنى الأساسي (البطاقة الأولى) **اسماً مادياً ملموساً قابلاً للتصوير الفوتوغرافي** (مثل حيوان، نبات، طعام، أداة، آلة، لباس، مبنى، معلم طبيعي، عضو جسد، مركبة)، فاجعل "isConcrete": true واكتب في "englishQuery" عنوان مقالة ويكيبيديا الإنجليزية الدقيق المفرد (مع التوضيح عند الالتباس، مثل "Human eye" أو "Date palm" أو "Lion" أو "Dallah") وفي "arabicTitle" عنوان ويكيبيديا العربية المفرد بلا حركات (مثل "أسد" أو "دلة").
+  * أما الأفعال والأسماء المعنوية المجردة (مثل: حرية، اقتصاد، عدالة، فكرة، معاهدة، أمل) والصفات والظروف والتعابير والأمثال فاجعل "isConcrete": false واترك الحقلين فارغين "".
 
 أرجع JSON صالحاً فقط دون أي نص خارجه:
 {
@@ -659,6 +662,7 @@ export function buildUnifiedLexiconPrompt(params: {
   "nuance": "",
   "typeTags": ["Ecnâs"],
   "domainTags": [],
+  "concreteVisual": { "isConcrete": false, "englishQuery": "", "arabicTitle": "" },
   "morphology": { "root": "", "forms": "", "preposition": "" },
   "prepositionUsages": [],
   "synonyms": [],
@@ -856,6 +860,12 @@ ${canonicalRule}
    - Fiil ve İsim etiketlerini AYNI ANDA verme; tekil kelimede asıl sözcük türünü (veya kullanıcının seçtiği türü) kullan.
    - Uymuyorsa [] boş bırak; "domainTags" daima [] olsun.
 ${contextRule}${outputLangDirective}${ecnasDirective}
+6. SOMUT İSİM GÖRSEL KURALI ("concreteVisual"):
+   - Kelime **yalnızca somut, fiziksel, fotoğraflanabilir bir İSİM / VARLIK / EŞYA** ise (hayvan, bitki, meyve, yemek, alet, eşya, giysi, müzik aleti, bina, taşıt, doğal yer şekli, organ — örn. أَسَدٌ، قَلَمٌ، كِتَابٌ، رُمَّانٌ، جَمَلٌ، سَيْفٌ، فِنْجَانٌ، مَسْجِدٌ، جَبَلٌ، عُودٌ، سَفِينَةٌ، سَاعَةٌ):
+     * "isConcrete": true
+     * "englishQuery": O somut varlığın İngilizce Wikipedia'daki tam ve tekil madde başlığı (anlam belirsizliği varsa parantezle netleştir; örn. "Lion", "Fountain pen", "Pomegranate", "Date palm", "Camel", "Dallah", "Oud", "Hourglass", "Crane (bird)").
+     * "arabicTitle": O somut varlığın harekesiz Arapça Wikipedia madde başlığı (örn. "أسد", "رمان", "قلم", "دلة").
+   - Kelime **FİİL**, **soyut isim** (حرية، عدالة، اقتصاد، سياسة، تضخم، معاهدة، فكرة، أمل، نجاح، علاقة، نظام، مبدأ، وقت), **sıfat**, **zarf**, **tabir**, **kalıp**, **mesel** veya **dua** ise KESİNLİKLE "concreteVisual": { "isConcrete": false, "englishQuery": "", "arabicTitle": "" } döndür!
 
 YALNIZCA geçerli JSON döndür:
 {
@@ -866,6 +876,7 @@ YALNIZCA geçerli JSON döndür:
   "nuance": "",
   "typeTags": [],
   "domainTags": [],
+  "concreteVisual": { "isConcrete": false, "englishQuery": "", "arabicTitle": "" },
   "morphology": { "root": "", "forms": "", "preposition": "" },
   "prepositionUsages": [],
   "synonyms": [],

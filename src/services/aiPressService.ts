@@ -16,6 +16,10 @@ import {
   classifyArabicEntry,
   verifySentenceForEntry,
 } from '../utils/lexiconEngine';
+import {
+  resolveConcreteNounImage,
+  type ConcreteVisualHint,
+} from '../utils/concreteImageService';
 
 export interface EnrichedPressContext {
   sentence: string;
@@ -50,6 +54,8 @@ export interface AIEnrichData {
   antonyms?: string[];
   contexts: EnrichedPressContext[];
   senses?: WordSense[];
+  imageUrl?: string;
+  imageCredit?: string;
 }
 
 export interface AIQuotaInfo {
@@ -1394,6 +1400,22 @@ async function directMobileGeminiEnrich(params: {
           note: c.note || '',
         })) || [];
 
+  // Auto-resolve an encyclopedic photograph when Gemini identifies a concrete physical noun
+  let resolvedImage: { imageUrl: string; imageCredit: string } | null = null;
+  if (!params.onlyContexts && parsed.concreteVisual && typeof parsed.concreteVisual === 'object') {
+    const cv = parsed.concreteVisual as Record<string, unknown>;
+    const visualHint: ConcreteVisualHint = {
+      isConcrete: cv.isConcrete === true,
+      englishQuery: typeof cv.englishQuery === 'string' ? cv.englishQuery : '',
+      arabicTitle: typeof cv.arabicTitle === 'string' ? cv.arabicTitle : '',
+    };
+    const photoTags =
+      parsedSenses.length >= 2 && parsedSenses[0]?.typeTags?.length
+        ? Array.from(new Set([...parsedSenses[0].typeTags, 'Ecnâs']))
+        : cleanTypeTags;
+    resolvedImage = await resolveConcreteNounImage(visualHint, photoTags);
+  }
+
   return {
     mode: 'gemini-grounded',
     quota: quotaAfter,
@@ -1426,6 +1448,8 @@ async function directMobileGeminiEnrich(params: {
           : parsedSenses[0]?.antonyms || [],
       contexts: topContexts,
       senses: parsedSenses.length >= 2 ? parsedSenses : undefined,
+      imageUrl: resolvedImage?.imageUrl,
+      imageCredit: resolvedImage?.imageCredit,
     },
   };
 }

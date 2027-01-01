@@ -204,8 +204,16 @@ export default function DetailIndexCardModal({
           : [...(entry.typeTags || [])];
         if (!nextTags.includes('Ecnâs')) nextTags.push('Ecnâs');
         const canonicalWord = res.data.canonicalWord?.trim() || entry.word;
+        const autoPhotoPatch =
+          !entry.imageBlob && !entry.imageUrl && !entry.imagePath && res.data.imageUrl
+            ? {
+                imageUrl: res.data.imageUrl,
+                imageCredit: res.data.imageCredit || 'Wikimedia Commons',
+              }
+            : {};
         await onUpdateEntry({
           ...entry,
+          ...autoPhotoPatch,
           word: canonicalWord,
           wordPlain: stripHarakat(canonicalWord),
           meaning: formatMeaningsForStorage(nextSenses.map((s) => s.meaning)),
@@ -228,8 +236,16 @@ export default function DetailIndexCardModal({
             ? incomingWord
             : entry.word;
 
+        const autoPhotoPatch =
+          !entry.imageBlob && !entry.imageUrl && !entry.imagePath && res.data.imageUrl
+            ? {
+                imageUrl: res.data.imageUrl,
+                imageCredit: res.data.imageCredit || 'Wikimedia Commons',
+              }
+            : {};
         const updatedEntry: WordEntry = {
           ...entry,
+          ...autoPhotoPatch,
           word: canonicalWord,
           wordPlain: stripHarakat(canonicalWord),
           contexts: [...freshContexts, ...(entry.contexts || [])],

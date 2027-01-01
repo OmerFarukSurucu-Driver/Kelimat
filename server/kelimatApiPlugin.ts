@@ -8,6 +8,10 @@ import {
   classifyArabicEntry,
   verifySentenceForEntry,
 } from '../src/utils/lexiconEngine';
+import {
+  resolveConcreteNounImage,
+  type ConcreteVisualHint,
+} from '../src/utils/concreteImageService';
 
 const DAILY_AI_WORD_LIMIT = 100;
 const QUOTA_FILE_PATH = path.resolve(process.cwd(), '.kelimat-quota.json');
@@ -1908,6 +1912,25 @@ async function callGeminiEnrich(params: {
         }))
       : [];
 
+  // Auto-resolve an encyclopedic photograph when Gemini identifies a concrete physical noun
+  let resolvedImage: { imageUrl: string; imageCredit: string } | null = null;
+  if (!onlyContexts && parsedObj.concreteVisual && typeof parsedObj.concreteVisual === 'object') {
+    const cv = parsedObj.concreteVisual as Record<string, unknown>;
+    const visualHint: ConcreteVisualHint = {
+      isConcrete: cv.isConcrete === true,
+      englishQuery: typeof cv.englishQuery === 'string' ? cv.englishQuery : '',
+      arabicTitle: typeof cv.arabicTitle === 'string' ? cv.arabicTitle : '',
+    };
+    const firstSenseTags = Array.isArray(firstSense?.typeTags)
+      ? (firstSense.typeTags as string[])
+      : [];
+    const photoTags =
+      parsedSenses.length >= 2 && firstSenseTags.length > 0
+        ? Array.from(new Set([...firstSenseTags, 'Ecnâs']))
+        : typeTags;
+    resolvedImage = await resolveConcreteNounImage(visualHint, photoTags);
+  }
+
   return {
     canonicalWord,
     vocalizedWord: canonicalWord,
@@ -1944,6 +1967,8 @@ async function callGeminiEnrich(params: {
         : [],
     contexts: finalTopContexts,
     senses: parsedSenses.length >= 2 ? parsedSenses : undefined,
+    imageUrl: resolvedImage?.imageUrl,
+    imageCredit: resolvedImage?.imageCredit,
   };
 }
 

@@ -436,6 +436,19 @@ export default function EntryFormModal({
         }
       }
 
+      // Auto-attach encyclopedic photo for concrete physical nouns (never overwrite user's personal photo!)
+      if (isFullAI && !imageBlob && !imagePath) {
+        const isExistingAutoPhoto = Boolean(imageCredit && /wikimedia|wikipedia/i.test(imageCredit));
+        if (d.imageUrl && (!imageUrl || arabicWordChangedFromInitial || isExistingAutoPhoto)) {
+          setImageUrl(d.imageUrl);
+          setImageCredit(d.imageCredit || 'Wikimedia Commons');
+          setImagePath(undefined);
+        } else if (!d.imageUrl && arabicWordChangedFromInitial && isExistingAutoPhoto) {
+          setImageUrl(undefined);
+          setImageCredit(undefined);
+        }
+      }
+
       const senseCount = Array.isArray(d.senses) && d.senses.length >= 2 ? d.senses.length : 0;
       const totalCtxCount =
         senseCount >= 2
@@ -507,6 +520,8 @@ export default function EntryFormModal({
     }
 
     let finalTypeTags = Array.isArray(typeTags) ? [...typeTags] : [];
+    let finalImageUrl = imageUrl;
+    let finalImageCredit = imageCredit;
     let workingDrafts = senseDrafts.map((d) => ({ ...d }));
     const nonEmptyDrafts = workingDrafts.filter((d) => d.meaning.trim().length > 0);
     const hasIncompleteSense = workingDrafts.some(
@@ -544,6 +559,10 @@ export default function EntryFormModal({
         if (nextCanonical) finalWord = nextCanonical;
         if (finalTypeTags.length === 0 && Array.isArray(d.typeTags)) {
           finalTypeTags = d.typeTags;
+        }
+        if (!imageBlob && !imagePath && !finalImageUrl && d.imageUrl) {
+          finalImageUrl = d.imageUrl;
+          finalImageCredit = d.imageCredit || 'Wikimedia Commons';
         }
         if (Array.isArray(d.senses) && d.senses.length >= 2) {
           workingDrafts = d.senses.map((s) => wordSenseToDraft(s, finalWord));
@@ -621,9 +640,9 @@ export default function EntryFormModal({
       audioUrl: audioBlob ? undefined : audioUrl,
       audioPath: audioBlob ? audioPath : audioUrl ? audioPath : undefined,
       imageBlob: imageBlob || undefined,
-      imageUrl: imageBlob ? undefined : imageUrl,
-      imagePath: imageBlob ? imagePath : imageUrl ? imagePath : undefined,
-      imageCredit: imageBlob ? undefined : imageCredit,
+      imageUrl: imageBlob ? undefined : finalImageUrl,
+      imagePath: imageBlob ? imagePath : finalImageUrl ? imagePath : undefined,
+      imageCredit: imageBlob ? undefined : finalImageCredit,
       youtubeClips: initialEntry?.youtubeClips || [],
       contexts: primarySense.contexts || [],
       senses: isMultiSense ? builtSenses : undefined,
@@ -1384,11 +1403,18 @@ export default function EntryFormModal({
                 </label>
                 {(imageBlob || imageUrl) && (
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <BlobImage
-                      blob={imageBlob}
-                      src={imageUrl}
-                      className="h-12 w-16 object-cover border border-[var(--border-strong)]"
-                    />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <BlobImage
+                        blob={imageBlob}
+                        src={imageUrl}
+                        className="h-12 w-16 object-cover border border-[var(--border-strong)] shrink-0"
+                      />
+                      {!imageBlob && imageCredit && (
+                        <span className="font-mono-swiss text-[10px] text-[var(--text-secondary)] truncate">
+                          {imageCredit}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -1397,7 +1423,7 @@ export default function EntryFormModal({
                         setImagePath(undefined);
                         setImageCredit(undefined);
                       }}
-                      className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline"
+                      className="text-[11px] font-mono-swiss text-[var(--signal-red)] hover:underline shrink-0"
                     >
                       {t('formRemove')}
                     </button>
